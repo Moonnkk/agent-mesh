@@ -1,0 +1,23 @@
+{
+  "name": "agent-mesh-e2ee-spike",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Throwaway spike (M0.5): prove Matrix E2EE for agent-mesh bots on Windows and Linux",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "check": "node src/check.cjs",
+    "login": "node src/login.cjs",
+    "spike": "node src/spike.cjs test",
+    "listen": "node src/spike.cjs listen"
+  },
+  "dependencies": {
+    "@matrix-org/matrix-sdk-crypto-nodejs": "0.6.6",
+    "@vector-im/matrix-bot-sdk": "0.10.1-element.0"
+  },
+  "allowScripts": {
+    "@matrix-org/matrix-sdk-crypto-nodejs@0.6.6": true
+  }
+}
