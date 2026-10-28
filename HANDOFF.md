@@ -44,6 +44,19 @@ The architecture is written ([docs/architecture.md](docs/architecture.md), v0.2 
 4. Fill in the results table in [spikes/e2ee/README.md](spikes/e2ee/README.md). Repeat on the PC (with its own bot) and on one Linux box (Fedora or Ubuntu).
 5. If the basics pass, extend the spike with **server-side room key backup**: create a backup, store its private key in secret storage, and restore a rebuilt bot from the recovery key.
 6. Then **M1**: build `matrix-channel` (sync loop + decryption → filter → `notifications/claude/channel`), following §4.4 and §12 of the architecture.
+7. **When the build is finished:** work through [Before making the repo public](#before-making-the-repo-public) below.
+
+## Before making the repo public
+
+The repo stays **private** until the build works. Friends get access as collaborators in the meantime. When we go public:
+
+- [ ] Replace `goelden.dev` / `matrix.goelden.dev` / `chat.goelden.dev` with `example.org` everywhere (docs, config examples, spike defaults such as the homeserver prompt in `spikes/e2ee/src/login.cjs`)
+- [ ] Remove personal names from examples (`@moritz:goelden.dev`, `"account": "moritz"`) and use neutral ones (`@alice:example.org`)
+- [ ] Remove or neutralize the "Context for a Claude session" notes about personal preferences at the end of this file
+- [ ] Add a `LICENSE` (e.g. MIT) and mention it in `README.md`
+- [ ] Scan the full git history for secrets and personal data, not just the latest commit. If anything sensitive was ever committed, rewrite history or start a fresh public repo
+- [ ] Double-check that `state/`, `.env` and `RECOVERY_KEY.txt` were never committed
+- [ ] Consider turning off open registration on the homeserver, or putting it behind a token, before the repo points people at it
 
 ## Setting up the laptop
 
