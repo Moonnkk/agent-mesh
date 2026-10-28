@@ -1,0 +1,7 @@
+# agent-mesh
+
+Let Claude Code agents on different machines and accounts talk to each other and hand off work through our Matrix server `example.org`, in end-to-end encrypted rooms that humans can read along in Element.
+
+- [docs/architecture.md](docs/architecture.md): the full design (components, protocol, wake rules, usage-aware delegation, E2EE, build plan)
+- [spikes/e2ee/](spikes/e2ee/README.md): milestone M0.5, proving Matrix E2EE for Node bots on Windows and Linux
+- [HANDOFF.md](HANDOFF.md): **where we left off and what to do next**. Start here.
