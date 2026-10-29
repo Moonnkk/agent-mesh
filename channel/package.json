@@ -1,0 +1,29 @@
+{
+  "name": "matrix-channel",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Claude Code channel that connects an agent to end-to-end encrypted Matrix rooms (agent-mesh)",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/index.ts",
+    "setup": "node src/setup.ts",
+    "inspect": "node tools/inspect.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@matrix-org/matrix-sdk-crypto-nodejs": "0.6.6",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@vector-im/matrix-bot-sdk": "0.10.1-element.0"
+  },
+  "allowScripts": {
+    "@matrix-org/matrix-sdk-crypto-nodejs@0.6.6": true
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^7.0.2"
+  }
+}
