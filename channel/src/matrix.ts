@@ -113,5 +113,54 @@ export async function prepare(creds: Creds, config: Config, onFatal: (err: Error
     log(`Connected as ${whoami.user_id} (device ${whoami.device_id}), work room ${workRoomId}` + (backupVersion ? `, key backup v${backupVersion}` : ""));
   }
 
-  return { client, me: whoami.user_id as string, workRoomId, statusRoomId, start, stop: () => client.stop() };
+  // The SDK encrypts automatically because the room is encrypted.
+  async function send(content: Record<string, unknown>): Promise<string> {
+    return await client.sendMessage(workRoomId, content);
+  }
+
+  async function decryptOrNull(raw: any): Promise<any> {
+    if (raw?.type !== "m.room.encrypted") return raw;
+    try {
+      return (await client.crypto.decryptRoomEvent({ raw }, workRoomId)).raw;
+    } catch {
+      return null;
+    }
+  }
+
+  async function history(opts: { taskId?: string; limit: number }): Promise<string> {
+    const room = encodeURIComponent(workRoomId);
+    let events: any[];
+    if (opts.taskId) {
+      const root = await client.doRequest("GET", `/_matrix/client/v3/rooms/${room}/event/${encodeURIComponent(opts.taskId)}`);
+      const rel = await client.doRequest("GET", `/_matrix/client/v1/rooms/${room}/relations/${encodeURIComponent(opts.taskId)}/m.thread`, {
+        dir: "b",
+        limit: opts.limit,
+      });
+      events = [root, ...(rel.chunk ?? []).reverse()];
+    } else {
+      const res = await client.doRequest("GET", `/_matrix/client/v3/rooms/${room}/messages`, {
+        dir: "b",
+        limit: opts.limit,
+        filter: JSON.stringify({ types: ["m.room.message", "m.room.encrypted"] }),
+      });
+      events = (res.chunk ?? []).reverse();
+    }
+
+    const lines: string[] = [];
+    for (const raw of events) {
+      const time = new Date(raw.origin_server_ts ?? 0).toISOString().replace("T", " ").slice(0, 16);
+      const ev = await decryptOrNull(raw);
+      if (!ev) {
+        lines.push(`${time} ${raw.sender}: (can't decrypt: sent before this bot joined, or key missing) [${raw.event_id}]`);
+        continue;
+      }
+      if (ev.type !== "m.room.message" || typeof ev.content?.body !== "string") continue;
+      const agent = ev.content["io.github.moonnkk.agent_mesh"];
+      const tag = agent ? ` [${agent.type ?? "chat"}, hops ${agent.hops ?? 0}]` : "";
+      lines.push(`${time} ${ev.sender}${tag}: ${ev.content.body} [${raw.event_id}]`);
+    }
+    return lines.length ? lines.join("\n") : "(no messages)";
+  }
+
+  return { client, me: whoami.user_id as string, workRoomId, statusRoomId, start, send, history, stop: () => client.stop() };
 }

@@ -35,6 +35,7 @@ export type Config = {
   maxHops: number;
   debounceMs: number;
   maxBacklog: number;
+  sendRatePerMin: number;
 };
 
 export function readJson<T>(file: string): T {
@@ -68,6 +69,7 @@ export function loadConfig(): Config {
     maxHops: Number(raw.max_hops ?? 6),
     debounceMs: Number(raw.debounce_ms ?? 1500),
     maxBacklog: Number(raw.max_backlog ?? 10),
+    sendRatePerMin: Number(raw.send_rate_per_min ?? 10),
   };
 }
 

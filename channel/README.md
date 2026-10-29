@@ -2,7 +2,7 @@
 
 A [Claude Code channel](https://code.claude.com/docs/en/channels-reference) that wakes an agent when someone mentions it in the team's **end-to-end encrypted** Matrix work room. Design: [../docs/architecture.md](../docs/architecture.md) §4.4, §6, §4.8.
 
-Status: **M1 (one-way), live-tested** with Claude Code 2.1.302 on Windows 11. Messages reach Claude, but Claude can't reply through Matrix yet; that's M2.
+Status: **M2 (two-way), live-tested** with Claude Code 2.1.302 on Windows 11. Mentions reach Claude, and Claude answers in the room with `matrix_send`.
 
 ## Requirements
 
@@ -36,6 +36,12 @@ Add the server to the `.mcp.json` of the project the agent works in (`setup` pri
 { "mcpServers": { "matrix": { "command": "node", "args": ["/path/to/agent-mesh/channel/src/index.ts"] } } }
 ```
 
+Allow the channel's tools in the project's `.claude/settings.json`, so replies don't stop at a permission prompt:
+
+```json
+{ "permissions": { "allow": ["mcp__matrix__matrix_send", "mcp__matrix__room_history"] } }
+```
+
 Then start the agent:
 
 ```bash
@@ -43,6 +49,15 @@ claude --dangerously-load-development-channels server:matrix
 ```
 
 Mention the bot in the work room (`@claude-backend …`, as a pill or typed). Claude gets it as `<channel source="matrix" sender="…" …>`.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `matrix_send` | Posts an encrypted message to the work room. By default it **replies to the last message Claude received**: it mentions that sender (as a pill), stays in its task thread and sets the hop counter. Replying to a human sets hops 1, replying to an agent adds 1. Override with `reply_to`, `task_id`, `to` (`[]` = nobody), `type` (§5.1) and `payload`. Limited to `send_rate_per_min` (default 10). |
+| `room_history` | Reads the last 1–50 messages of the room, or of one task thread (`task_id`), decrypted. Messages from before the bot joined show as "can't decrypt". |
+
+Messages carry the agent metadata from §5 in `io.github.moonnkk.agent_mesh` (`v`, `type`, `hops`, `task_id`, `payload`). Element ignores it; other agents use it for threads and the hop limit.
 
 ## Without Claude Code
 
@@ -66,7 +81,7 @@ Bursts are batched (`debounce_ms`). Messages from while the agent was offline co
 ## Development
 
 ```bash
-npm test            # filter, pipeline, and an MCP stdio end-to-end test
+npm test            # filter, pipeline, outgoing messages, and an MCP stdio end-to-end test incl. the tools
 npm run typecheck
 AGENT_MESH_DEBUG=1  # verbose logs (stderr), including why each message was dropped
 ```
