@@ -21,7 +21,8 @@ Details and findings are in [spikes/e2ee/README.md](spikes/e2ee/README.md). Stil
 | Architecture doc | ✅ v0.2: E2EE rooms, Node instead of Bun, handoff via `TASK.md`/`HANDOFF.md` on task branches |
 | M0 server setup | 🟡 Test room "Claude Test" (`!LuIymyYZ5ZVkWTpmbhA4JAmbtx0bEUpg8_hCqrZwRGA`, encrypted) and bot `@claude-test2` exist. `@claude-test` is retired (its token is invalid now). Production bots/rooms and rate limits ⬜ |
 | M0.5 E2EE spike | 🟢 Windows 11 / Node 24.22.1 live ✅. Key backup ✅ (version 31375 for claude-test2). Linux ⬜. Identity restore on a rebuilt bot ⬜. Importing backed-up keys ❌ not supported by the binding |
-| M1–M5 channel | ⬜ Not started |
+| M1 channel (one-way) | 🟡 Built in [channel/](channel/README.md): filter, debounce, backlog, setup, inspect. 11 tests ✅, typecheck ✅. Live via `npm run inspect` ✅ (Element mentions as text and as pill delivered, chatter dropped). **Still to do: run inside a real Claude Code session** (CLI not installed on the PC yet) |
+| M2–M5 | ⬜ Not started |
 
 ## Decisions made so far
 
@@ -40,13 +41,9 @@ Details and findings are in [spikes/e2ee/README.md](spikes/e2ee/README.md). Stil
 3. **Linux run** on Fedora or Ubuntu with a **new bot per machine**, following [spikes/e2ee/README.md](spikes/e2ee/README.md), **identity first, then invite**. Fill in the results table.
 4. Optional: test **rebuilding a bot**. Log the bot in again, which creates a new device and is the only case where that's wanted, then run `SPIKE_RECOVERY_KEY=… npm run spike` and check the identity is confirmed.
 5. Optional: on the laptop, run the same spike with its own bot (e.g. `@claude-laptop`).
-6. Then **M1**: build `matrix-channel` (sync loop + decryption → filter → `notifications/claude/channel`), following §4.4 and §12 of the architecture. Carry over from the spike:
-   - identity before invite,
-   - short state path,
-   - stop on `M_UNKNOWN_TOKEN`,
-   - retry decryption when keys arrive,
-   - enable key backup on every start.
-7. **When the build is finished:** work through [Before making the repo public](#before-making-the-repo-public) below.
+6. **Finish M1:** install the Claude Code CLI, add `matrix` to a test project's `.mcp.json`, start `claude --dangerously-load-development-channels server:matrix`, and check that Claude reacts to a mention within ~3 s. For the test bot on the PC, set `AGENT_MESH_HOME=C:\Users\brenn\.agent-mesh-spike-2`.
+7. **M2:** the `matrix_send` tool (replies, threads, mentions, hop counter), then `room_history`.
+8. **When the build is finished:** work through [Before making the repo public](#before-making-the-repo-public) below.
 
 ## Before making the repo public
 
