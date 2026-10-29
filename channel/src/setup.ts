@@ -75,6 +75,7 @@ async function writeConfig(me: string): Promise<void> {
     max_hops: 6,
     debounce_ms: 1500,
     max_backlog: 10,
+    send_rate_per_min: 10,
   });
   console.log(`Wrote ${paths.config}.`);
 }

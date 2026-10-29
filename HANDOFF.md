@@ -22,7 +22,8 @@ Details and findings are in [spikes/e2ee/README.md](spikes/e2ee/README.md). Stil
 | M0 server setup | 🟡 Test room "Claude Test" (`!LuIymyYZ5ZVkWTpmbhA4JAmbtx0bEUpg8_hCqrZwRGA`, encrypted) and bot `@claude-test2` exist. `@claude-test` is retired (its token is invalid now). Production bots/rooms and rate limits ⬜ |
 | M0.5 E2EE spike | 🟢 Windows 11 / Node 24.22.1 live ✅. Key backup ✅ (version 31375 for claude-test2). Linux ⬜. Identity restore on a rebuilt bot ⬜. Importing backed-up keys ❌ not supported by the binding |
 | M1 channel (one-way) | ✅ Done 2026-10-29. Code in [channel/](channel/README.md): filter, debounce, backlog, setup, inspect. 11 tests ✅, typecheck ✅. Live via `npm run inspect` ✅ (Element mentions as text and as pill delivered, chatter dropped). **In Claude Code 2.1.302** (`--dangerously-load-development-channels server:matrix`) ✅: Jakob's mention reached the session and Claude answered within ~1 s |
-| M2–M5 | ⬜ Not started |
+| M2 channel (two-way) | ✅ Done 2026-10-29. `matrix_send` (default reply to the last delivered message: mention, thread, hops) and `room_history`, rate limit 10/min. 22 tests ✅. Live in Claude Code: a mention from Element was answered in Element ("Paris."), as a reply with mention and hops 1. Threads and `room_history` are unit-tested, not yet tried live |
+| M3–M5 | ⬜ Not started |
 
 ## Decisions made so far
 
@@ -41,9 +42,10 @@ Details and findings are in [spikes/e2ee/README.md](spikes/e2ee/README.md). Stil
 3. **Linux run** on Fedora or Ubuntu with a **new bot per machine**, following [spikes/e2ee/README.md](spikes/e2ee/README.md), **identity first, then invite**. Fill in the results table.
 4. Optional: test **rebuilding a bot**. Log the bot in again, which creates a new device and is the only case where that's wanted, then run `SPIKE_RECOVERY_KEY=… npm run spike` and check the identity is confirmed.
 5. Optional: on the laptop, run the same spike with its own bot (e.g. `@claude-laptop`).
-6. ~~Finish M1~~ ✅. To repeat the test on the PC: `sandbox/m1-test/` (gitignored) has a `.mcp.json` pointing the channel at `C:/Users/brenn/.agent-mesh-spike-2`. Run `claude --dangerously-load-development-channels server:matrix` there. The CLI is at `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Anthropic.ClaudeCode_…\claude.exe` (winget didn't put it on PATH).
-7. **M2:** the `matrix_send` tool (replies, threads, mentions, hop counter), then `room_history`.
-8. **When the build is finished:** work through [Before making the repo public](#before-making-the-repo-public) below.
+6. ~~M1~~ ✅ ~~M2~~ ✅. To repeat the live test on the PC: in `sandbox/m1-test/` (gitignored: `.mcp.json` points the channel at `C:/Users/brenn/.agent-mesh-spike-2`, and `.claude/settings.json` allows the tools), run `.\start-claude.cmd`. It calls the winget-installed CLI, which isn't on PATH. `.ps1` scripts are blocked by the PowerShell execution policy, so use the `.cmd`.
+7. Optional live checks: a reply inside an Element thread, `room_history`, and two bots talking to each other (hop limit).
+8. **M3:** status and usage. That means `statusline.ts` writing `usage.json`, the heartbeat publisher, the `#agents-status` cache and the `agent_status` tool (architecture §4.5, §5.2, §7).
+9. **When the build is finished:** work through [Before making the repo public](#before-making-the-repo-public) below.
 
 ## Before making the repo public
 

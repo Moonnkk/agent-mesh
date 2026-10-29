@@ -11,6 +11,8 @@ export type PipelineOptions = {
   maxBacklog: number;
   startedAt: number;
   backlogQuietMs?: number;
+  // Called for every message that will reach Claude (used to answer it later).
+  onWake?: (ev: Inbound, human: boolean) => void;
 };
 
 const SEEN_LIMIT = 2000;
@@ -35,6 +37,7 @@ export function createPipeline(ctx: FilterContext, opts: PipelineOptions, send: 
       const decision = decide(ev, ctx);
       logDebug(`${ev.eventId} from ${ev.sender}: ${decision.wake ? "wake" : "drop"} (${decision.reason})`);
       if (!decision.wake) return;
+      opts.onWake?.(ev, ctx.allowedHumans.has(ev.sender));
       (ev.ts < opts.startedAt ? backlog : live).push(ev);
     },
     async flushAll(): Promise<void> {
