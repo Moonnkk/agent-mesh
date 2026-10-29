@@ -15,7 +15,25 @@ export const paths = {
   crypto: path.join(home, "crypto"),
   lock: path.join(home, "crypto.lock"),
   recoveryKey: path.join(home, "RECOVERY_KEY.txt"),
+  usage: path.join(home, "usage.json"),
+  state: path.join(home, "state.json"),
 };
+
+// Write via a temp file + rename, so a reader never sees half a file.
+export function writeJsonAtomic(file: string, value: unknown): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(value));
+  fs.renameSync(tmp, file);
+}
+
+export function readJsonOrUndefined<T>(file: string): T | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8")) as T;
+  } catch {
+    return undefined;
+  }
+}
 
 export type Creds = {
   homeserverUrl: string;
@@ -36,6 +54,7 @@ export type Config = {
   debounceMs: number;
   maxBacklog: number;
   sendRatePerMin: number;
+  heartbeatIntervalS: number;
 };
 
 export function readJson<T>(file: string): T {
@@ -70,6 +89,7 @@ export function loadConfig(): Config {
     debounceMs: Number(raw.debounce_ms ?? 1500),
     maxBacklog: Number(raw.max_backlog ?? 10),
     sendRatePerMin: Number(raw.send_rate_per_min ?? 10),
+    heartbeatIntervalS: Number(raw.heartbeat_interval_s ?? 300),
   };
 }
 

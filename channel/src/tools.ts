@@ -6,6 +6,7 @@ export type ToolDeps = {
   limiter: RateLimiter;
   send: (content: Record<string, unknown>) => Promise<string>;
   history: (opts: { taskId?: string; limit: number }) => Promise<string>;
+  status: () => string;
 };
 
 export const TOOLS = [
@@ -38,6 +39,13 @@ export const TOOLS = [
       },
     },
   },
+  {
+    name: "agent_status",
+    description:
+      "Status of all agents from their heartbeats in the status room: online/busy/idle, 5-hour and weekly usage, and which " +
+      "account pools can take work (agents on one account share its limits). Call it before delegating. No network call.",
+    inputSchema: { type: "object", properties: {} },
+  },
 ] as const;
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
@@ -46,6 +54,7 @@ const err = (text: string): ToolResult => ({ content: [{ type: "text", text }], 
 
 export function createToolHandler(deps: ToolDeps) {
   return async function call(name: string, args: Record<string, any> = {}): Promise<ToolResult> {
+    if (name === "agent_status") return ok(deps.status());
     if (name === "room_history") {
       const limit = Math.min(Math.max(Math.trunc(Number(args.limit ?? 20)) || 20, 1), 50);
       return ok(await deps.history({ taskId: args.task_id || undefined, limit }));
