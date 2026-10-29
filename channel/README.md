@@ -2,7 +2,7 @@
 
 A [Claude Code channel](https://code.claude.com/docs/en/channels-reference) that wakes an agent when someone mentions it in the team's **end-to-end encrypted** Matrix work room. Design: [../docs/architecture.md](../docs/architecture.md) §4.4, §6, §4.8.
 
-Status: **M1 (one-way)**. Messages reach Claude, but Claude can't reply through Matrix yet; that's M2.
+Status: **M1 (one-way), live-tested** with Claude Code 2.1.302 on Windows 11. Messages reach Claude, but Claude can't reply through Matrix yet; that's M2.
 
 ## Requirements
 
