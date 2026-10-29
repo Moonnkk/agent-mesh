@@ -95,7 +95,15 @@ async function main() {
 
   const roomId = await client.resolveRoom(creds.room);
   if (!(await client.getJoinedRooms()).includes(roomId)) {
-    await client.joinRoom(roomId);
+    try {
+      await client.joinRoom(roomId);
+    } catch (e) {
+      // Expected on the very first run: set up identity first, invite afterwards, so other
+      // clients never cache this bot as "no devices" (see HANDOFF gotchas).
+      log(`Identity is ready (${identity}), but the bot can't join ${creds.room} yet: ${e.body?.error || e.message}`);
+      log(`Invite ${whoami.user_id} to the room now, then run this again.`);
+      process.exit(2);
+    }
     log(`Joined ${creds.room}`);
   }
   if (!(await client.crypto.isRoomEncrypted(roomId))) {
@@ -106,15 +114,42 @@ async function main() {
   const nonce = crypto.randomBytes(4).toString("hex");
   const stats = { decrypted: 0, failedDecryption: 0, selfEcho: false };
 
+  // Diagnostics: which to-device messages (e.g. room keys) reach us. Types and senders only, never content.
+  const processSync = client.processSync.bind(client);
+  client.processSync = async (raw, emitFn) => {
+    for (const ev of raw?.to_device?.events ?? []) log(`to-device in: ${ev.type} from ${ev.sender}`);
+    return processSync(raw, emitFn);
+  };
+
+  // Events that failed to decrypt, retried when new room keys arrive (architecture §4.8).
+  const pending = new Map();
+  client.on("to_device.decrypted", async (msg) => {
+    log(`to-device decrypted: ${msg.type} from ${msg.sender}`);
+    if (msg.type !== "m.room_key" && msg.type !== "m.forwarded_room_key") return;
+    for (const [eventId, raw] of pending) {
+      try {
+        const clear = await client.crypto.decryptRoomEvent({ raw }, roomId);
+        pending.delete(eventId);
+        stats.failedDecryption--;
+        stats.decrypted++;
+        log(`Late decrypt OK for ${eventId}`);
+        await onMessage(roomId, clear.raw);
+      } catch {}
+    }
+  });
+
   client.on("room.decrypted_event", (rid) => {
     if (rid === roomId) stats.decrypted++;
   });
   client.on("room.failed_decryption", (rid, event, e) => {
     if (rid !== roomId) return;
     stats.failedDecryption++;
-    log(`Could not decrypt ${event.event_id}: ${e.message}`);
+    pending.set(event.event_id, event);
+    log(`Could not decrypt ${event.event_id} from ${event.sender} (device ${event.content?.device_id}, session ${event.content?.session_id}): ${e.message}`);
   });
-  client.on("room.message", async (rid, event) => {
+  client.on("room.message", (rid, event) => onMessage(rid, event));
+
+  async function onMessage(rid, event) {
     if (rid !== roomId || !event.content?.body) return;
     const body = event.content.body;
     if (event.sender === whoami.user_id) {
@@ -125,7 +160,7 @@ async function main() {
     if (mode === "listen" && body.trim() === "!ping") {
       await client.replyNotice(roomId, event, `pong from ${os.hostname()} (${process.platform}), decrypted ok`);
     }
-  });
+  }
 
   await client.start();
   const sentEventId = await client.sendText(
