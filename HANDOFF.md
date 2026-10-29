@@ -10,7 +10,9 @@ The architecture is written ([docs/architecture.md](docs/architecture.md), v0.2 
 - it survives a restart on one device,
 - it decrypts Element messages and answers `!ping`, as long as it was invited **after** its identity existed.
 
-Details and findings are in [spikes/e2ee/README.md](spikes/e2ee/README.md). Still to do: Linux, key backup, recovery restore.
+Server-side **key backup** works too (`npm run backup`): all room keys are uploaded and decrypt with the recovery key alone. The Node crypto binding can't *import* backed-up keys into a device yet, so a rebuilt bot can't read its old messages. That's acceptable, because task context lives in git.
+
+Details and findings are in [spikes/e2ee/README.md](spikes/e2ee/README.md). Still to do: Linux, identity restore on a rebuilt bot.
 
 ## Status by milestone
 
@@ -18,7 +20,7 @@ Details and findings are in [spikes/e2ee/README.md](spikes/e2ee/README.md). Stil
 |---|---|
 | Architecture doc | ✅ v0.2: E2EE rooms, Node instead of Bun, handoff via `TASK.md`/`HANDOFF.md` on task branches |
 | M0 server setup | 🟡 Test room "Claude Test" (`!LuIymyYZ5ZVkWTpmbhA4JAmbtx0bEUpg8_hCqrZwRGA`, encrypted) and bot `@claude-test2` exist. `@claude-test` is retired (its token is invalid now). Production bots/rooms and rate limits ⬜ |
-| M0.5 E2EE spike | 🟢 Windows 11 / Node 24.22.1 live ✅. Linux ⬜. Key backup ⬜. Recovery restore ⬜ |
+| M0.5 E2EE spike | 🟢 Windows 11 / Node 24.22.1 live ✅. Key backup ✅ (version 31375 for claude-test2). Linux ⬜. Identity restore on a rebuilt bot ⬜. Importing backed-up keys ❌ not supported by the binding |
 | M1–M5 channel | ⬜ Not started |
 
 ## Decisions made so far
@@ -36,9 +38,14 @@ Details and findings are in [spikes/e2ee/README.md](spikes/e2ee/README.md). Stil
 1. **Move the recovery keys** from `C:\Users\<you>\.agent-mesh-spike\RECOVERY_KEY.txt` (old bot, can be discarded) and `C:\Users\<you>\.agent-mesh-spike-2\RECOVERY_KEY.txt` (claude-test2) into the password manager, then delete the files.
 2. In Element: check that `claude-test2`'s session shows as cross-signed (no red icon), then verify the bot once.
 3. **Linux run** on Fedora or Ubuntu with a **new bot per machine**, following [spikes/e2ee/README.md](spikes/e2ee/README.md), **identity first, then invite**. Fill in the results table.
-4. Extend the spike with **server-side room key backup**: create a backup, store its private key in secret storage, and restore a rebuilt bot from the recovery key.
+4. Optional: test **rebuilding a bot**. Log the bot in again, which creates a new device and is the only case where that's wanted, then run `SPIKE_RECOVERY_KEY=… npm run spike` and check the identity is confirmed.
 5. Optional: on the laptop, run the same spike with its own bot (e.g. `@claude-laptop`).
-6. Then **M1**: build `matrix-channel` (sync loop + decryption → filter → `notifications/claude/channel`), following §4.4 and §12 of the architecture.
+6. Then **M1**: build `matrix-channel` (sync loop + decryption → filter → `notifications/claude/channel`), following §4.4 and §12 of the architecture. Carry over from the spike:
+   - identity before invite,
+   - short state path,
+   - stop on `M_UNKNOWN_TOKEN`,
+   - retry decryption when keys arrive,
+   - enable key backup on every start.
 7. **When the build is finished:** work through [Before making the repo public](#before-making-the-repo-public) below.
 
 ## Before making the repo public

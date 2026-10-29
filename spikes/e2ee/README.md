@@ -21,7 +21,15 @@ npm run spike        # creates the identity, then stops: "invite the bot now" (e
 npm run spike        # joins, sends + decrypts an encrypted message
 npm run spike        # restart test: identity "existing", still decrypts, still one device
 npm run listen       # send "!ping" from Element, expect "pong … decrypted ok"
+npm run backup       # server-side key backup + restore check (needs the recovery key, see below)
 ```
+
+`npm run backup` reads the recovery key from `SPIKE_RECOVERY_KEY`, or from `RECOVERY_KEY.txt` in the state folder if it's still there. It never prints the key. It:
+
+1. opens secret storage with the recovery key,
+2. reuses the backup whose key is in secret storage, or creates a new backup version and stores its private key there (`m.megolm_backup.v1`),
+3. uploads every room key from the local crypto store,
+4. **restore check:** derives the backup key again from the recovery key alone, downloads the backup and decrypts every session.
 
 On Windows PowerShell, use `npm.cmd` if `npm` is blocked by the script execution policy.
 
@@ -59,6 +67,10 @@ Fix: always run `login` and the first `spike` (identity creation) **before** inv
 | Bot decrypts Element messages (`listen` + `!ping`) | ✅ with identity-before-invite order | | |
 | Bot shows as cross-signed in Element | ⬜ to check (bot 2) | | |
 | Messages from before the bot joined | ❌ not decryptable, as expected (§4.8 history limit) | | |
+| Backup created, key stored in secret storage | ✅ version 31375 | | |
+| All local room keys uploaded | ✅ 3/3 | | |
+| Backup decrypts with the recovery key alone | ✅ 3/3 sessions | | |
+| Second run reuses the backup | ✅ | | |
 
 ## Findings
 
@@ -69,8 +81,10 @@ Fix: always run `login` and the first `spike` (identity creation) **before** inv
 5. **Failed decryptions are retried** when a room key arrives later (`to_device.decrypted`). The channel needs the same logic.
 6. **A revoked token makes the SDK retry forever.** When the first bot's token became invalid, the sync loop logged `M_UNKNOWN_TOKEN` every ~10 s instead of stopping. The channel must treat `M_UNKNOWN_TOKEN` as fatal: stop, report, and don't hammer the server.
 
+7. **Backup is only active while a process has enabled it.** The SDK keeps "backup enabled" in memory, and `listen`/`spike` don't turn it on, so keys received there are only uploaded on the next `npm run backup`. The channel must enable the backup on every start, so that new keys get backed up as they arrive.
+8. **The Node crypto binding (0.6.6) can't import room keys.** We can create, fill and decrypt a backup, but there's no API to load backed-up keys into a device's crypto store. A rebuilt bot can't use its backup to read old messages yet. That's fine for our design, because task context lives in git (§7.3, §8), but it's worth rechecking with newer binding versions.
+
 ## Not covered yet
 
-- **Server-side room key backup.** The SDK can create and enable a backup, but storing the backup key in secret storage, so that it's recoverable with the recovery key, needs extra code.
-- **Rebuilding a bot from its recovery key** on a fresh store. That needs a new login (new device), then `SPIKE_RECOVERY_KEY=… npm run spike`.
+- **Rebuilding a bot from its recovery key** on a fresh store: new login (new device), then `SPIKE_RECOVERY_KEY=… npm run spike` to confirm the identity. Importing old room keys is blocked by finding 8.
 - **Linux** (Fedora, Ubuntu).

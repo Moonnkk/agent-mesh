@@ -191,7 +191,8 @@ Candidates, decided in spike M0.5 (§13):
 
 - Enable server-side key backup for each bot.
 - Keep the recovery key **offline** (password manager), never on the agent machine next to the token.
-- With the recovery key, a rebuilt bot can restore its cross-signing identity and old room keys.
+- With the recovery key, a rebuilt bot can restore its cross-signing identity. Old room keys can be decrypted from the backup, but `@matrix-org/matrix-sdk-crypto-nodejs` 0.6.6 can't import them into a device yet (spike M0.5). Until it can, a rebuilt bot doesn't read old messages, and task context comes from git.
+- The channel enables the backup on every start, so keys are uploaded as they arrive. The SDK only keeps "backup enabled" in memory.
 
 **Undecryptable events.**
 
