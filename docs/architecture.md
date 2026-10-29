@@ -95,7 +95,9 @@ Scope: let several Claude Code agents, running on different machines and possibl
 - Each bot gets an **access token** (log in once with the bot's password, store the token, never the password, on the agent's machine).
 - That one login creates the bot's **single, permanent device**. Store its device ID with the token and never log in again on start. A new login means a new device, and the old room keys are gone.
 - Each bot sets up its own cross-signing identity and signs its device (§4.8).
+- **Only then** is the bot invited to rooms. If it is invited before it has a device, Element sessions cache it as "no devices" and never send it room keys (found in spike M0.5).
 - Each bot joins both rooms.
+- Bot state (`~/.agent-mesh/`) must stay in a short path. On Windows the crypto store's SQLite path breaks above 260 characters.
 
 ### 4.4 `matrix-channel` (the piece we build)
 

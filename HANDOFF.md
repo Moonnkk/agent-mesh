@@ -1,18 +1,24 @@
 # Handoff: where we left off
 
-Last updated: 2026-10-28 (end of day, PC). Next session: laptop.
+Last updated: 2026-10-29 (PC).
 
 ## TL;DR
 
-The architecture is written ([docs/architecture.md](docs/architecture.md), v0.2 with E2EE). The E2EE spike (milestone **M0.5**) is coded and passes its **offline** check on Windows. The **live test against matrix.example.org has not run yet**. It is blocked on server setup (bot account + encrypted test room) and on the one-time bot login, which a human has to run.
+The architecture is written ([docs/architecture.md](docs/architecture.md), v0.2 with E2EE). The E2EE spike (milestone **M0.5**) **passes live on Windows** against matrix.example.org with bot `@claude-test2:example.org`:
+
+- the bot sets up its identity, sends and decrypts encrypted messages,
+- it survives a restart on one device,
+- it decrypts Element messages and answers `!ping`, as long as it was invited **after** its identity existed.
+
+Details and findings are in [spikes/e2ee/README.md](spikes/e2ee/README.md). Still to do: Linux, key backup, recovery restore.
 
 ## Status by milestone
 
 | Milestone | Status |
 |---|---|
 | Architecture doc | ✅ v0.2: E2EE rooms, Node instead of Bun, handoff via `TASK.md`/`HANDOFF.md` on task branches |
-| M0 server setup | ⬜ Not started: bot accounts, encrypted rooms, rate-limit exemptions |
-| M0.5 E2EE spike | 🟡 Code done. Offline check ✅ on Windows 11 (Node 24.22.1). Live test ⬜. Linux ⬜ |
+| M0 server setup | 🟡 Test room "Claude Test" (`!LuIymyYZ5ZVkWTpmbhA4JAmbtx0bEUpg8_hCqrZwRGA`, encrypted) and bot `@claude-test2` exist. `@claude-test` is retired (its token is invalid now). Production bots/rooms and rate limits ⬜ |
+| M0.5 E2EE spike | 🟢 Windows 11 / Node 24.22.1 live ✅. Linux ⬜. Key backup ⬜. Recovery restore ⬜ |
 | M1–M5 channel | ⬜ Not started |
 
 ## Decisions made so far
@@ -21,28 +27,17 @@ The architecture is written ([docs/architecture.md](docs/architecture.md), v0.2 
 - **Encryption:** both rooms are E2EE. Each bot has **one permanent device**, its own cross-signing identity, and a recovery key kept offline.
 - **Library:** [`@vector-im/matrix-bot-sdk`](https://github.com/element-hq/matrix-bot-sdk) `0.10.1-element.0` (Element's maintained fork, needs Node ≥ 24) with `@matrix-org/matrix-sdk-crypto-nodejs` `0.6.6`. It was chosen because it has `createIdentity()` (cross-signing bootstrap + secret storage), `confirmIdentityWithRecoveryKey()`, a SQLite crypto store and prebuilt binaries for Windows x64 and Linux x64/arm64.
 - **Runtime:** Node LTS (24), not Bun, because of the native crypto bindings.
-- **Machines:** PC and laptop are **not** always on, so each is a temporary participant with **its own bot**. Never copy `state/` between machines.
+- **Machines:** PC and laptop are **not** always on, so each is a temporary participant with **its own bot**. Never copy a bot's state folder (`~/.agent-mesh-spike*`, later `~/.agent-mesh`) between machines.
 - **Cloud sessions:** usable as workers that report through git. They can't be mesh listeners, because the VM pauses when idle, custom channels can't load there, and the crypto store gets wiped.
 - **Distribution:** later as a Claude Code plugin in our own marketplace, plus an `agent-mesh init` setup command. Secrets stay per machine.
 
 ## Next steps (in order)
 
-1. **Server prep** (homeserver admin):
-   - create a bot account for the machine you test on, e.g. `@claude-laptop:example.org` (one bot per machine),
-   - create room `#agents-test:example.org` with **encryption on**, and invite the bot.
-2. **Set up the laptop** (see below), then in `spikes/e2ee`:
-   ```bash
-   npm install
-   npm run check
-   npm run login      # run this yourself: it asks for the bot password
-   npm run spike      # 1st run: creates identity, writes state/RECOVERY_KEY.txt
-   npm run spike      # 2nd run: must report identity "existing" and still decrypt
-   npm run listen     # send "!ping" from Element, expect "pong … decrypted ok"
-   ```
-   Move `state/RECOVERY_KEY.txt` into a password manager, then delete the file.
-3. In Element: check that the bot's messages decrypt and the bot's session shows as cross-signed. Then verify the bot once.
-4. Fill in the results table in [spikes/e2ee/README.md](spikes/e2ee/README.md). Repeat on the PC (with its own bot) and on one Linux box (Fedora or Ubuntu).
-5. If the basics pass, extend the spike with **server-side room key backup**: create a backup, store its private key in secret storage, and restore a rebuilt bot from the recovery key.
+1. **Move the recovery keys** from `C:\Users\<you>\.agent-mesh-spike\RECOVERY_KEY.txt` (old bot, can be discarded) and `C:\Users\<you>\.agent-mesh-spike-2\RECOVERY_KEY.txt` (claude-test2) into the password manager, then delete the files.
+2. In Element: check that `claude-test2`'s session shows as cross-signed (no red icon), then verify the bot once.
+3. **Linux run** on Fedora or Ubuntu with a **new bot per machine**, following [spikes/e2ee/README.md](spikes/e2ee/README.md), **identity first, then invite**. Fill in the results table.
+4. Extend the spike with **server-side room key backup**: create a backup, store its private key in secret storage, and restore a rebuilt bot from the recovery key.
+5. Optional: on the laptop, run the same spike with its own bot (e.g. `@claude-laptop`).
 6. Then **M1**: build `matrix-channel` (sync loop + decryption → filter → `notifications/claude/channel`), following §4.4 and §12 of the architecture.
 7. **When the build is finished:** work through [Before making the repo public](#before-making-the-repo-public) below.
 
@@ -67,8 +62,11 @@ npm install             # package.json pre-approves the crypto package's downloa
 npm run check           # expect: "OK: native crypto loaded" and "OK: @vector-im/matrix-bot-sdk loaded"
 ```
 
-## Gotchas learned today
+## Gotchas learned so far
 
+- **Identity first, invite second.** If a bot is invited before it has logged in and set up its identity, Element sessions cache it as "no devices" and never send it room keys. Re-inviting, renaming the device and `/discardsession` didn't fix it. The fix that worked was a new bot set up in the right order. `agent-mesh init` must enforce this order (spike exit code 2 = "identity ready, invite now").
+- **Windows path limit.** Bot state must live in a short path under the home folder (`~/.agent-mesh…`). Inside a deep project folder, the crypto store's SQLite path passed 260 characters and failed.
+- **`M_UNKNOWN_TOKEN` must stop the bot.** The SDK otherwise retries forever.
 - **npm 11+ blocks install scripts by default.** The crypto package needs its postinstall to download the native `.node` file for the platform. It only fetches from `github.com/matrix-org/matrix-rust-sdk-crypto-nodejs/releases`, and that was reviewed. It is approved through `allowScripts` in `spikes/e2ee/package.json`. If a fresh install doesn't fetch the binary, run `npm install-scripts approve @matrix-org/matrix-sdk-crypto-nodejs`.
 - **Windows keeps SQLite files locked briefly after `OlmMachine.close()`.** Deleting a crypto store right after closing it fails with `EPERM`. That's harmless for the spike, but the channel should wait/retry before touching the store after shutdown.
 - **After installing Node with winget, open a new terminal**, otherwise `node` isn't on PATH.
@@ -87,4 +85,4 @@ From architecture §14, still open:
 
 ## Context for a Claude session picking this up
 
-Read `docs/architecture.md` first, then this file. Don't handle passwords or tokens yourself: the user runs `npm run login`, and secrets live only in `spikes/e2ee/state/` (gitignored).
+Read `docs/architecture.md` first, then this file. Don't handle passwords or tokens yourself: the user runs `npm run login`, and secrets live only in `~/.agent-mesh-spike*/` (outside the repo).
