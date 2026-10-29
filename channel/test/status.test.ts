@@ -1,0 +1,99 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  buildHeartbeat,
+  changedEnough,
+  effectivePct,
+  heartbeatContent,
+  parseHeartbeat,
+  pools,
+  StatusCache,
+  STALE_USAGE_MS,
+  summarize,
+  view,
+  type Heartbeat,
+} from "../src/status.ts";
+
+const NOW = 1_800_000_000_000;
+const inAnHour = NOW / 1000 + 3600;
+
+const hb = (agent: string, account: string, five: number, seven: number, over: Partial<Heartbeat> = {}): Heartbeat => ({
+  ...buildHeartbeat({
+    me: agent,
+    account,
+    role: "worker",
+    isLead: false,
+    version: "t",
+    usage: { five_hour: { used_percentage: five, resets_at: inAnHour }, seven_day: { used_percentage: seven, resets_at: inAnHour }, ts: NOW },
+    state: { state: "idle", ts: NOW },
+    now: NOW,
+  }),
+  ...over,
+});
+
+test("heartbeat content is a readable notice with agent metadata", () => {
+  const c = heartbeatContent(hb("@claude-a:x", "monk", 23.4, 41));
+  assert.equal(c.msgtype, "m.notice");
+  assert.equal(c.body, "claude-a (worker, account monk): idle · 5h 23% · 7d 41%");
+  assert.equal((c["dev.goelden.agent"] as Heartbeat).type, "status.heartbeat");
+});
+
+test("heartbeats are only accepted from the agent they describe", () => {
+  const h = hb("@claude-a:x", "monk", 1, 1);
+  assert.ok(parseHeartbeat(h, "@claude-a:x"));
+  assert.equal(parseHeartbeat(h, "@mallory:x"), null);
+  assert.equal(parseHeartbeat({ type: "task.assign" }, "@claude-a:x"), null);
+});
+
+test("cache keeps the newest heartbeat per agent", () => {
+  const c = new StatusCache();
+  c.update(hb("@a:x", "m", 10, 10, { sent_ts: 2 }));
+  c.update(hb("@a:x", "m", 99, 99, { sent_ts: 1 }));
+  assert.equal(c.all().length, 1);
+  assert.equal(c.all()[0].hb.usage.five_hour?.used_percentage, 10);
+});
+
+test("a window past its reset counts as 0%, unknown stays unknown", () => {
+  assert.equal(effectivePct({ used_percentage: 90, resets_at: NOW / 1000 - 1 }, NOW), 0);
+  assert.equal(effectivePct({ used_percentage: 90, resets_at: inAnHour }, NOW), 90);
+  assert.equal(effectivePct(undefined, NOW), undefined);
+});
+
+test("online, stale usage and last seen", () => {
+  const v = view({ hb: hb("@a:x", "m", 1, 1, { usage_ts: NOW - STALE_USAGE_MS - 1 }), receivedAt: NOW - 20 * 60_000 }, NOW, 5 * 60_000);
+  assert.equal(v.online, false);
+  assert.equal(v.usageStale, true);
+  assert.equal(v.lastSeenMin, 20);
+});
+
+test("agents on one account share a pool; eligibility rules (§7.2)", () => {
+  const mk = (h: Heartbeat) => view({ hb: h, receivedAt: NOW }, NOW, 300_000);
+  const result = pools([
+    mk(hb("@a:x", "monk", 30, 50)),
+    mk(hb("@b:x", "monk", 82, 50)),
+    mk(hb("@c:x", "jakob", 10, 95)),
+    mk(hb("@d:x", "anna", 10, 10)),
+    mk(hb("@e:x", "lisa", 10, 10, { usage_ts: NOW - STALE_USAGE_MS - 1 })),
+  ]);
+  const by = Object.fromEntries(result.map((p) => [p.account, p]));
+  assert.deepEqual([by.monk.fiveHour, by.monk.eligible, by.monk.reason], [82, false, "5h window at 82%"]);
+  assert.deepEqual([by.jakob.eligible, by.jakob.reason], [false, "weekly limit at 95%"]);
+  assert.equal(by.anna.eligible, true);
+  assert.deepEqual([by.lisa.eligible, by.lisa.reason], [false, "no fresh usage data"]);
+});
+
+test("summary lists agents and pools", () => {
+  const s = summarize([{ hb: hb("@a:x", "monk", 20, 30), receivedAt: NOW }], NOW, 300_000);
+  assert.match(s, /@a:x \[worker, account monk\]: idle, last seen 0 min ago, 5h 20%/);
+  assert.match(s, /- monk: 5h 20%, 7d 30% → can take work/);
+  assert.equal(summarize([], NOW, 1), "No agent status yet (no heartbeats received).");
+});
+
+test("publish early only on meaningful changes", () => {
+  const base = hb("@a:x", "m", 20, 30);
+  assert.equal(changedEnough(undefined, base), true);
+  assert.equal(changedEnough(base, hb("@a:x", "m", 23, 30)), false);
+  assert.equal(changedEnough(base, hb("@a:x", "m", 25, 30)), true);
+  assert.equal(changedEnough(base, { ...base, state: "busy" }), true);
+  assert.equal(changedEnough(base, { ...base, usage: { ...base.usage, five_hour: { used_percentage: 20, resets_at: inAnHour + 18000 } } }), true);
+});

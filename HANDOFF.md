@@ -1,18 +1,17 @@
 # Handoff: where we left off
 
-Last updated: 2026-10-29 (PC).
+Last updated: 2026-10-29, evening (PC).
 
 ## TL;DR
 
-The architecture is written ([docs/architecture.md](docs/architecture.md), v0.2 with E2EE). The E2EE spike (milestone **M0.5**) **passes live on Windows** against matrix.goelden.dev with bot `@claude-test2:goelden.dev`:
+The Matrix channel for Claude Code works **two ways, live** ([channel/](channel/README.md), v0.3.0). A mention in the encrypted Element room wakes a Claude Code session, and Claude answers in the room with `matrix_send`.
 
-- the bot sets up its identity, sends and decrypts encrypted messages,
-- it survives a restart on one device,
-- it decrypts Element messages and answers `!ping`, as long as it was invited **after** its identity existed.
+**M3 (status and usage) is built and unit-tested (34 tests), but not live-tested yet.** It covers heartbeats in a status room, the statusline and busy/idle hooks, and the `agent_status` tool. The live test needs a status room, which we create tomorrow. See step 1 below.
 
-Server-side **key backup** works too (`npm run backup`): all room keys are uploaded and decrypt with the recovery key alone. The Node crypto binding can't *import* backed-up keys into a device yet, so a rebuilt bot can't read its old messages. That's acceptable, because task context lives in git.
-
-Details and findings are in [spikes/e2ee/README.md](spikes/e2ee/README.md). Still to do: Linux, identity restore on a rebuilt bot.
+Background:
+- The E2EE spike passes on Windows, including key backup ([spikes/e2ee/README.md](spikes/e2ee/README.md)).
+- Two library problems are worked around: the bot SDK signs key backups wrongly, and the Node crypto binding can't import backed-up keys.
+- The rule "identity first, then invite" is built into `npm run setup`.
 
 ## Status by milestone
 
@@ -23,7 +22,8 @@ Details and findings are in [spikes/e2ee/README.md](spikes/e2ee/README.md). Stil
 | M0.5 E2EE spike | 🟢 Windows 11 / Node 24.22.1 live ✅. Key backup ✅ (version 31375 for claude-test2). Linux ⬜. Identity restore on a rebuilt bot ⬜. Importing backed-up keys ❌ not supported by the binding |
 | M1 channel (one-way) | ✅ Done 2026-10-29. Code in [channel/](channel/README.md): filter, debounce, backlog, setup, inspect. 11 tests ✅, typecheck ✅. Live via `npm run inspect` ✅ (Element mentions as text and as pill delivered, chatter dropped). **In Claude Code 2.1.302** (`--dangerously-load-development-channels server:matrix`) ✅: Jakob's mention reached the session and Claude answered within ~1 s |
 | M2 channel (two-way) | ✅ Done 2026-10-29. `matrix_send` (default reply to the last delivered message: mention, thread, hops) and `room_history`, rate limit 10/min. 22 tests ✅. Live in Claude Code: a mention from Element was answered in Element ("Paris."), as a reply with mention and hops 1. Threads and `room_history` are unit-tested, not yet tried live |
-| M3–M5 | ⬜ Not started |
+| M3 status and usage | 🟡 Built 2026-10-29, **live test pending**. `statusline.ts` → `usage.json`, `hook-state.ts` → `state.json`, heartbeat publisher (start / on change / every 5 min / offline on exit), status room cache (only accepts heartbeats from the agent itself and `allowed_agents`), `agent_status` tool with account pools and §7.2 rules. 34 tests ✅, typecheck ✅. Test project `sandbox/m1-test/.claude/settings.json` already has the statusline, hooks and permission |
+| M4–M5 | ⬜ Not started (M4: lead `CLAUDE.md` with scheduling and handoff rules; M5: hardening) |
 
 ## Decisions made so far
 
@@ -37,15 +37,22 @@ Details and findings are in [spikes/e2ee/README.md](spikes/e2ee/README.md). Stil
 
 ## Next steps (in order)
 
-1. **Move the recovery keys** from `C:\Users\brenn\.agent-mesh-spike\RECOVERY_KEY.txt` (old bot, can be discarded) and `C:\Users\brenn\.agent-mesh-spike-2\RECOVERY_KEY.txt` (claude-test2) into the password manager, then delete the files.
-2. In Element: check that `claude-test2`'s session shows as cross-signed (no red icon), then verify the bot once.
-3. **Linux run** on Fedora or Ubuntu with a **new bot per machine**, following [spikes/e2ee/README.md](spikes/e2ee/README.md), **identity first, then invite**. Fill in the results table.
-4. Optional: test **rebuilding a bot**. Log the bot in again, which creates a new device and is the only case where that's wanted, then run `SPIKE_RECOVERY_KEY=… npm run spike` and check the identity is confirmed.
-5. Optional: on the laptop, run the same spike with its own bot (e.g. `@claude-laptop`).
-6. ~~M1~~ ✅ ~~M2~~ ✅. To repeat the live test on the PC: in `sandbox/m1-test/` (gitignored: `.mcp.json` points the channel at `C:/Users/brenn/.agent-mesh-spike-2`, and `.claude/settings.json` allows the tools), run `.\start-claude.cmd`. It calls the winget-installed CLI, which isn't on PATH. `.ps1` scripts are blocked by the PowerShell execution policy, so use the `.cmd`.
-7. Optional live checks: a reply inside an Element thread, `room_history`, and two bots talking to each other (hop limit).
-8. **M3:** status and usage. That means `statusline.ts` writing `usage.json`, the heartbeat publisher, the `#agents-status` cache and the `agent_status` tool (architecture §4.5, §5.2, §7).
-9. **When the build is finished:** work through [Before making the repo public](#before-making-the-repo-public) below.
+1. **Live-test M3 (start here tomorrow):**
+   1. In Element, create a room `agents-status`: **private, encryption on**. Invite `@claude-test2`. That's safe, because its identity already exists.
+   2. Make sure no Claude Code session from yesterday is still running in a terminal (`/exit`), since it holds the bot's key store.
+   3. Add `"status_room": "!<room id>"` to `C:\Users\brenn\.agent-mesh-spike-2\config.json`.
+   4. In `sandbox/m1-test/`, run `.\start-claude.cmd`, then ask Claude something so the statusline gets usage data (Pro/Max only, after the first reply).
+   5. Expect a heartbeat notice from `claude-test2` in the status room with 5h/7d percentages. Ask Claude "what's the agent status?": `agent_status` should show `claude-test2` with real usage and the pool for account `monk`.
+   6. On `/exit`, an `offline` heartbeat should appear.
+2. **Move the recovery keys** from `C:\Users\brenn\.agent-mesh-spike\RECOVERY_KEY.txt` (old bot, can be discarded) and `C:\Users\brenn\.agent-mesh-spike-2\RECOVERY_KEY.txt` (claude-test2) into the password manager, then delete the files.
+3. In Element: check that `claude-test2`'s session shows as cross-signed (no red icon), then verify the bot once.
+4. Optional live checks for M2: a reply inside an Element thread, `room_history`, and two bots talking to each other (hop limit).
+5. **Linux run** on Fedora or Ubuntu with a **new bot per machine**, following [spikes/e2ee/README.md](spikes/e2ee/README.md), **identity first, then invite**. Fill in the results table.
+6. **M4:** the lead agent's `CLAUDE.md` with the scheduling rules (§7.2, using `agent_status`) and the handoff rule (§7.3), then a test with two agents.
+7. Optional: test **rebuilding a bot** (new login → `SPIKE_RECOVERY_KEY=… npm run spike`), and run the spike on the laptop with its own bot (e.g. `@claude-laptop`).
+8. **When the build is finished:** work through [Before making the repo public](#before-making-the-repo-public) below.
+
+**Live testing on the PC:** `sandbox/m1-test/` is gitignored. Its `.mcp.json` points the channel at `C:/Users/brenn/.agent-mesh-spike-2`, and `.claude/settings.json` has the tool permissions, statusline and hooks. Start Claude there with `.\start-claude.cmd`, which calls the winget-installed CLI (not on PATH). Don't use a `.ps1` script: the PowerShell execution policy blocks it.
 
 ## Before making the repo public
 

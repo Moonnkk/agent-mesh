@@ -37,7 +37,15 @@ test("declares claude/channel and tools", async () => {
   assert.ok(caps?.tools);
   assert.match(client.getInstructions() ?? "", /matrix_send/);
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((t) => t.name).sort(), ["matrix_send", "room_history"]);
+  assert.deepEqual(tools.map((t) => t.name).sort(), ["agent_status", "matrix_send", "room_history"]);
+});
+
+test("agent_status shows agents and account pools", async () => {
+  const r = text(await client.callTool({ name: "agent_status", arguments: {} }));
+  assert.match(r, /@agent:example.org \[worker, account alice\]: idle/);
+  assert.match(r, /@other-agent:example.org \[lead, lead, account bob\]: busy/);
+  assert.match(r, /- alice: 5h 20%, 7d 30% → can take work/);
+  assert.match(r, /- bob: 5h 85%, 7d 40% → not eligible \(5h window at 85%\)/);
 });
 
 test("pushes only addressed messages, batched", () => {

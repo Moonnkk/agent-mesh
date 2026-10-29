@@ -113,9 +113,14 @@ export async function prepare(creds: Creds, config: Config, onFatal: (err: Error
     log(`Connected as ${whoami.user_id} (device ${whoami.device_id}), work room ${workRoomId}` + (backupVersion ? `, key backup v${backupVersion}` : ""));
   }
 
-  // The SDK encrypts automatically because the room is encrypted.
+  // The SDK encrypts automatically because the rooms are encrypted.
   async function send(content: Record<string, unknown>): Promise<string> {
     return await client.sendMessage(workRoomId, content);
+  }
+
+  async function sendStatus(content: Record<string, unknown>): Promise<string> {
+    if (!statusRoomId) throw new Error("No status room configured.");
+    return await client.sendMessage(statusRoomId, content);
   }
 
   async function decryptOrNull(raw: any): Promise<any> {
@@ -162,5 +167,5 @@ export async function prepare(creds: Creds, config: Config, onFatal: (err: Error
     return lines.length ? lines.join("\n") : "(no messages)";
   }
 
-  return { client, me: whoami.user_id as string, workRoomId, statusRoomId, start, send, history, stop: () => client.stop() };
+  return { client, me: whoami.user_id as string, workRoomId, statusRoomId, start, send, sendStatus, history, stop: () => client.stop() };
 }

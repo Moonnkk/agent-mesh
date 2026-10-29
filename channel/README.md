@@ -2,7 +2,7 @@
 
 A [Claude Code channel](https://code.claude.com/docs/en/channels-reference) that wakes an agent when someone mentions it in the team's **end-to-end encrypted** Matrix work room. Design: [../docs/architecture.md](../docs/architecture.md) §4.4, §6, §4.8.
 
-Status: **M2 (two-way), live-tested** with Claude Code 2.1.302 on Windows 11. Mentions reach Claude, and Claude answers in the room with `matrix_send`.
+Status: **M2 (two-way) live-tested** with Claude Code 2.1.302 on Windows 11: mentions reach Claude, and Claude answers in the room with `matrix_send`. **M3 (status and usage) built and unit-tested, not live-tested yet.**
 
 ## Requirements
 
@@ -57,7 +57,34 @@ Mention the bot in the work room (`@claude-backend …`, as a pill or typed). Cl
 | `matrix_send` | Posts an encrypted message to the work room. By default it **replies to the last message Claude received**: it mentions that sender (as a pill), stays in its task thread and sets the hop counter. Replying to a human sets hops 1, replying to an agent adds 1. Override with `reply_to`, `task_id`, `to` (`[]` = nobody), `type` (§5.1) and `payload`. Limited to `send_rate_per_min` (default 10). |
 | `room_history` | Reads the last 1–50 messages of the room, or of one task thread (`task_id`), decrypted. Messages from before the bot joined show as "can't decrypt". |
 
+| `agent_status` | Shows every agent from the status room's heartbeats (online/busy/idle, last seen, 5-hour and weekly usage) and the **account pools**. Agents on one account share its limits. A pool can take work when the 5-hour window is below 80 % and the weekly limit below 90 %. Usage older than 30 min counts as stale; a window past its reset counts as 0 %. No network call. |
+
 Messages carry the agent metadata from §5 in `dev.goelden.agent` (`v`, `type`, `hops`, `task_id`, `payload`). Element ignores it; other agents use it for threads and the hop limit.
+
+## Status and usage (M3)
+
+Each agent posts a **heartbeat** to the encrypted status room (`status_room` in `config.json`):
+
+- at start,
+- early when its usage moves by ≥ 5 points, a window resets, or busy/idle changes,
+- otherwise every `heartbeat_interval_s` (default 300),
+- and `offline` on shutdown.
+
+In Element a heartbeat reads like `claude-backend (worker, account monk): idle · 5h 23% · 7d 41%`. The channel only accepts a heartbeat from the agent it describes, and only from itself or `allowed_agents`.
+
+The usage numbers come from Claude Code's **statusline** (Pro/Max only, after the first reply in a session). Busy/idle comes from two **hooks**. Add both to the project's `.claude/settings.json`; `--home` is only needed when the state isn't in `~/.agent-mesh`:
+
+```json
+{
+  "statusLine": { "type": "command", "command": "node /path/to/channel/src/statusline.ts --home <state dir>" },
+  "hooks": {
+    "PreToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "node /path/to/channel/src/hook-state.ts busy --home <state dir>" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "node /path/to/channel/src/hook-state.ts idle --home <state dir>" }] }]
+  }
+}
+```
+
+They write `usage.json` and `state.json` into the state folder; the channel reads them for its heartbeat. Without a status room, heartbeats are off and `agent_status` only shows this agent.
 
 ## Without Claude Code
 
@@ -81,7 +108,7 @@ Bursts are batched (`debounce_ms`). Messages from while the agent was offline co
 ## Development
 
 ```bash
-npm test            # filter, pipeline, outgoing messages, and an MCP stdio end-to-end test incl. the tools
+npm test            # filter, pipeline, outgoing messages, status rules, statusline/hook scripts, MCP end-to-end incl. tools
 npm run typecheck
 AGENT_MESH_DEBUG=1  # verbose logs (stderr), including why each message was dropped
 ```
