@@ -77,6 +77,7 @@ async function writeConfig(me: string): Promise<void> {
     max_backlog: 10,
     send_rate_per_min: 10,
     heartbeat_interval_s: 300,
+    handoff_at_pct: 90,
   });
   console.log(`Wrote ${paths.config}.`);
 }

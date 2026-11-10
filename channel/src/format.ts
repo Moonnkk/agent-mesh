@@ -1,6 +1,7 @@
 // Turns a batch of inbound messages into one `notifications/claude/channel` payload.
 // meta keys must be identifiers (letters, digits, underscore); values are strings.
 import type { Inbound } from "./filter.ts";
+import type { UsageWindow } from "./status.ts";
 
 export type ChannelPayload = { content: string; meta: Record<string, string> };
 
@@ -19,6 +20,19 @@ export function formatBatch(batch: Inbound[], opts: { backlog?: boolean } = {}):
   if (taskId) meta.task_id = taskId;
   if (opts.backlog) meta.backlog = "true";
   return { content: lines.join("\n\n"), meta };
+}
+
+// From the channel itself, not from the room: this agent's own usage reached the handoff threshold (§7.3).
+export function formatUsageWarning(w: UsageWindow, thresholdPct: number): ChannelPayload {
+  const pct = Math.round(w.used_percentage);
+  const resets = new Date(w.resets_at * 1000).toISOString().slice(11, 16) + " UTC";
+  return {
+    content:
+      `This agent's 5-hour usage is at ${pct}% (handoff threshold ${thresholdPct}%, resets ${resets}). ` +
+      "If you are working on a task, hand it off now: write HANDOFF.md on the task branch, commit, push, send task.handoff, then stop. " +
+      "Don't accept new tasks until the reset.",
+    meta: { msg_type: "usage_warning", five_hour_pct: String(pct), resets_at: String(w.resets_at) },
+  };
 }
 
 export function formatBacklogSummary(count: number, latest: Inbound): ChannelPayload {

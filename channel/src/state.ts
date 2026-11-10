@@ -55,6 +55,7 @@ export type Config = {
   maxBacklog: number;
   sendRatePerMin: number;
   heartbeatIntervalS: number;
+  handoffAtPct: number;
 };
 
 export function readJson<T>(file: string): T {
@@ -90,6 +91,7 @@ export function loadConfig(): Config {
     maxBacklog: Number(raw.max_backlog ?? 10),
     sendRatePerMin: Number(raw.send_rate_per_min ?? 10),
     heartbeatIntervalS: Number(raw.heartbeat_interval_s ?? 300),
+    handoffAtPct: Number(raw.handoff_at_pct ?? 90),
   };
 }
 
