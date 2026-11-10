@@ -182,6 +182,24 @@ export function summarize(entries: { hb: Heartbeat; receivedAt: number }[], nowM
   ].join("\n");
 }
 
+// Handoff rule (§7.3): tells the agent itself, once per 5-hour window, that its usage reached the threshold.
+export class HandoffWatch {
+  private readonly thresholdPct: number;
+  private quietUntil = 0; // epoch seconds: reset time of the window we already warned about
+
+  constructor(thresholdPct: number) {
+    this.thresholdPct = thresholdPct;
+  }
+
+  check(usage: LocalUsage | undefined, nowMs: number): UsageWindow | null {
+    const w = usage?.five_hour;
+    if (!w || w.resets_at * 1000 <= nowMs || w.used_percentage < this.thresholdPct) return null;
+    if (nowMs < this.quietUntil * 1000) return null;
+    this.quietUntil = w.resets_at;
+    return w;
+  }
+}
+
 // Publish early when usage moved by ≥ 5 points, a window reset, or busy/idle changed.
 export function changedEnough(prev: Heartbeat | undefined, next: Heartbeat): boolean {
   if (!prev) return true;

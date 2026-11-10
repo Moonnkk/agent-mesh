@@ -285,7 +285,7 @@ An event reaches Claude only if **all** of these hold:
 1. It is in `#agents`. Events in `#agents-status` only update the cache.
 2. The sender is not this bot itself.
 3. The sender is on the allowlist (`ALLOWED_AGENTS` + `ALLOWED_HUMANS`). The check is on the **sender user ID**, not on the room.
-4. The event is addressed to this agent: its user ID is in `m.mentions.user_ids`, **or** `type` is `task.create` and this agent is the lead.
+4. The event is addressed to this agent: its user ID is in `m.mentions.user_ids`, **or** `type` is `task.create` or `task.handoff` and this agent is the lead.
 5. The hop limit is not exceeded: `hops < MAX_HOPS` (default 6), **or** the sender is a human.
 
 Everything else is dropped silently. It stays in Matrix, and Claude can fetch it later with `room_history`.
@@ -324,7 +324,9 @@ Every agent's `CLAUDE.md` includes this rule:
 
 > When `five_hour` usage is above 90 % (shown in your statusline/`agent_status`), or you are told to stop: write `HANDOFF.md` on the task branch (what is done, what is left, open questions, files touched), commit and push. Then send `task.handoff` with a short summary plus branch and commit. Then stop working on the task.
 
-The lead reassigns the handoff to the next eligible agent. The new agent starts from the branch, `TASK.md` and `HANDOFF.md`, not from the old conversation. This matters with E2EE: an agent that joined later can't decrypt the older thread (§4.8).
+The agent doesn't have to watch its own usage: the channel sends it one `usage_warning` event per 5-hour window when usage reaches `handoff_at_pct` (default 90). The rule texts live in [`agents/`](../agents/README.md).
+
+The lead reassigns the handoff to the next eligible agent, preferably on another account, since agents on one account share the limit. The new agent starts from the branch, `TASK.md` and `HANDOFF.md`, not from the old conversation. This matters with E2EE: an agent that joined later can't decrypt the older thread (§4.8).
 
 ---
 
@@ -383,6 +385,7 @@ The lead reassigns the handoff to the next eligible agent. The new agent starts 
   "max_hops": 6,
   "debounce_ms": 1500,
   "heartbeat_interval_s": 300,
+  "handoff_at_pct": 90,
   "max_backlog": 10
 }
 ```

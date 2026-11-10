@@ -58,6 +58,13 @@ test("the lead wakes for task.create without a mention", () => {
   assert.equal(decide(create, { ...ctx, isLead: true }).wake, true);
 });
 
+test("the lead wakes for task.handoff without a mention, other types still need one", () => {
+  const handoff = msg({ body: "handing off invoices", agent: { type: "task.handoff", task_id: "$t" } });
+  assert.equal(decide(handoff, ctx).wake, false);
+  assert.equal(decide(handoff, { ...ctx, isLead: true }).wake, true);
+  assert.equal(decide(msg({ body: "done", agent: { type: "task.result" } }), { ...ctx, isLead: true }).wake, false);
+});
+
 test("toInbound reads mentions, thread and agent metadata", () => {
   const ev = toInbound(
     "!work",

@@ -2,7 +2,7 @@
 
 A [Claude Code channel](https://code.claude.com/docs/en/channels-reference) that wakes an agent when someone mentions it in the team's **end-to-end encrypted** Matrix work room. Design: [../docs/architecture.md](../docs/architecture.md) §4.4, §6, §4.8.
 
-Status: **M2 (two-way) live-tested** with Claude Code 2.1.302 on Windows 11: mentions reach Claude, and Claude answers in the room with `matrix_send`. **M3 (status and usage) built and unit-tested, not live-tested yet.**
+Status: **M2 (two-way) live-tested** with Claude Code 2.1.302 on Windows 11: mentions reach Claude, and Claude answers in the room with `matrix_send`. **M3 (status and usage) and the M4 channel parts (usage warning, lead wakes for handoffs) built and unit-tested, not live-tested yet.** The delegation rules themselves are in [../agents/](../agents/README.md).
 
 ## Requirements
 
@@ -39,7 +39,7 @@ Add the server to the `.mcp.json` of the project the agent works in (`setup` pri
 Allow the channel's tools in the project's `.claude/settings.json`, so replies don't stop at a permission prompt:
 
 ```json
-{ "permissions": { "allow": ["mcp__matrix__matrix_send", "mcp__matrix__room_history"] } }
+{ "permissions": { "allow": ["mcp__matrix__matrix_send", "mcp__matrix__room_history", "mcp__matrix__agent_status"] } }
 ```
 
 Then start the agent:
@@ -86,6 +86,10 @@ The usage numbers come from Claude Code's **statusline** (Pro/Max only, after th
 
 They write `usage.json` and `state.json` into the state folder; the channel reads them for its heartbeat. Without a status room, heartbeats are off and `agent_status` only shows this agent.
 
+## Usage warning (M4)
+
+When the agent's own 5-hour usage reaches `handoff_at_pct` (default 90, in `config.json`), the channel sends Claude one event: `<channel source="matrix" msg_type="usage_warning" five_hour_pct="…" resets_at="…">`. It comes once per 5-hour window and tells the agent to hand off its task ([../agents/agent.md](../agents/agent.md)). It needs the statusline from above, but no status room. A value above 100 turns it off.
+
 ## Without Claude Code
 
 ```bash
@@ -100,7 +104,7 @@ A message wakes the agent only if **all** of these hold:
 - it is in the **work room**,
 - it is **not from the bot itself**,
 - the sender is on `allowed_humans` or `allowed_agents`,
-- it is **addressed** to the bot (an `m.mentions` pill, the full user ID or `@localpart` in the text). The lead also wakes for `task.create`,
+- it is **addressed** to the bot (an `m.mentions` pill, the full user ID or `@localpart` in the text). The lead also wakes for `task.create` and `task.handoff`,
 - agent senders are below the **hop limit** (`max_hops`).
 
 Bursts are batched (`debounce_ms`). Messages from while the agent was offline come as one batch, or as a summary above `max_backlog`.
