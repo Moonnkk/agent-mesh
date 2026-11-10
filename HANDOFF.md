@@ -1,14 +1,18 @@
 # Handoff: where we left off
 
-Last updated: 2026-11-10 (fresh clone in `C:\Users\<you>\Documents\agent-mesh`, branch `m4-delegation`).
+Last updated: 2026-11-10 (fresh clone in `C:\Users\<you>\Documents\agent-mesh`, branches `m4-delegation` and, on top of it, `m5-hardening`).
 
 ## TL;DR
 
-The Matrix channel for Claude Code works **two ways, live** ([channel/](channel/README.md), v0.4.0). A mention in the encrypted Element room wakes a Claude Code session, and Claude answers in the room with `matrix_send`.
+The Matrix channel for Claude Code works **two ways, live** ([channel/](channel/README.md), v0.5.0 on `m5-hardening`; the live tests were on v0.3.0). A mention in the encrypted Element room wakes a Claude Code session, and Claude answers in the room with `matrix_send`.
 
 **M3 (status and usage) is built and unit-tested, but not live-tested yet.** It covers heartbeats in a status room, the statusline and busy/idle hooks, and the `agent_status` tool. The live test needs a status room. See step 1 below.
 
-**M4 (delegation) is built on branch `m4-delegation`, also not live-tested.** The rules for the lead and the workers are in [agents/](agents/README.md), with `TASK.md`/`HANDOFF.md` templates and a test plan. The channel got two additions: a `usage_warning` event that starts the handoff, and the lead waking for `task.handoff`. 37 tests ✅, typecheck ✅.
+**M4 (delegation) is built on branch `m4-delegation`, also not live-tested.** The rules for the lead and the workers are in [agents/](agents/README.md), with `TASK.md`/`HANDOFF.md` templates and a test plan. The channel got two additions: a `usage_warning` event that starts the handoff, and the lead waking for `task.handoff`. 37 tests ✅, typecheck ✅. Pull request: [Moonnkk/agent-mesh#1](https://github.com/Moonnkk/agent-mesh/pull/1).
+
+**First M5 parts are built on branch `m5-hardening`** (on top of `m4-delegation`), unit-tested only: `npm run init-project` prepares an agent's project, the channel reports messages it can't decrypt to the status room, and GitHub Actions runs the tests on Linux and Windows. 48 tests ✅, typecheck ✅.
+
+**Setup is now one guided run, documented in [SETUP.md](SETUP.md).** `npm run setup` waits for the invite, joins the rooms, checks encryption, and then prepares the agent's project, including a start script. These new parts of `setup.ts` talk to Matrix and are **untested** (no bot on that machine). The first real setup should watch parts 5 and 6 closely.
 
 **⚠️ No bot state on the machine of the 2026-11-10 session.** `C:\Users\<you>\.agent-mesh-spike-2` (claude-test2) and `sandbox/m1-test/` were not there, so nothing could be live-tested. Either that was a different machine than the PC from October, or the state is gone. If it is gone, claude-test2 can't be recovered by copying: set up a new bot with `npm run setup` (identity first, then invite) and recreate the sandbox project (see "Live testing on the PC").
 
@@ -28,7 +32,7 @@ Background:
 | M2 channel (two-way) | ✅ Done 2026-10-29. `matrix_send` (default reply to the last delivered message: mention, thread, hops) and `room_history`, rate limit 10/min. 22 tests ✅. Live in Claude Code: a mention from Element was answered in Element ("Paris."), as a reply with mention and hops 1. Threads and `room_history` are unit-tested, not yet tried live |
 | M3 status and usage | 🟡 Built 2026-10-29, **live test pending**. `statusline.ts` → `usage.json`, `hook-state.ts` → `state.json`, heartbeat publisher (start / on change / every 5 min / offline on exit), status room cache (only accepts heartbeats from the agent itself and `allowed_agents`), `agent_status` tool with account pools and §7.2 rules. 34 tests ✅, typecheck ✅. Test project `sandbox/m1-test/.claude/settings.json` already has the statusline, hooks and permission |
 | M4 delegation | 🟡 Built 2026-11-10 on branch `m4-delegation`, **live test pending** (needs two bots on two accounts). [agents/agent.md](agents/agent.md) (task flow, handoff rule §7.3), [agents/lead.md](agents/lead.md) (scheduling rule §7.2, reassigning, review), templates, test plan in [agents/README.md](agents/README.md). Channel v0.4.0: `usage_warning` event once per 5-hour window at `handoff_at_pct` (default 90), lead wakes for `task.handoff`. 37 tests ✅, typecheck ✅ |
-| M5 hardening | ⬜ Not started. Already there from M1–M2: backlog summary, send rate limit. Still open: human-only permission relay (if we want it, open question 3), reconnect/backoff review, undecryptable-event report (§4.8), trust check for sender devices (§9), 24 h run |
+| M5 hardening | 🟡 Started 2026-11-10 on branch `m5-hardening`, unit-tested only. Channel v0.5.0: `npm run init-project -- <folder>` writes `.mcp.json`, `.claude/settings.local.json` and `CLAUDE.local.md` for an agent's project (merges, safe to rerun); undecryptable messages are reported once to the status room after a minute (§4.8); CI on Linux and Windows ([.github/workflows/ci.yml](.github/workflows/ci.yml)); `setup` waits for the invite and runs `init-project`, which also writes a start script; user guide in [SETUP.md](SETUP.md). 48 tests ✅. Already there from M1–M2: backlog summary, send rate limit. Still open: human-only permission relay (if we want it, open question 3), reconnect/backoff review, trust check for sender devices (§9, needs a live bot to see what the SDK reports), 24 h run |
 
 ## Decisions made so far
 
@@ -38,11 +42,12 @@ Background:
 - **Runtime:** Node LTS (24), not Bun, because of the native crypto bindings.
 - **Machines:** PC and laptop are **not** always on, so each is a temporary participant with **its own bot**. Never copy a bot's state folder (`~/.agent-mesh-spike*`, later `~/.agent-mesh`) between machines.
 - **Cloud sessions:** usable as workers that report through git. They can't be mesh listeners, because the VM pauses when idle, custom channels can't load there, and the crypto store gets wiped.
-- **Distribution:** later as a Claude Code plugin in our own marketplace, plus an `agent-mesh init` setup command. Secrets stay per machine.
+- **Distribution:** later as a Claude Code plugin in our own marketplace, plus an `agent-mesh init` setup command. Secrets stay per machine. For now `npm run setup` (bot) and `npm run init-project` (project) cover it.
+- **Per-machine project files:** an agent's project gets its channel config in `.claude/settings.local.json`, `CLAUDE.local.md` and `.mcp.json`, kept out of git. They hold absolute paths and the role, which differ per machine, and the agents share the project's repository.
 
 ## Next steps (in order)
 
-0. **Review and merge `m4-delegation`** into `main` (not pushed yet at the end of the 2026-11-10 session unless noted otherwise in git).
+0. **Review and merge** `m4-delegation` ([pull request 1](https://github.com/Moonnkk/agent-mesh/pull/1)) into `main`, then `m5-hardening`, which builds on it.
 1. **Live-test M3 (on the machine that has claude-test2's state):**
    1. In Element, create a room `agents-status`: **private, encryption on**. Invite `@claude-test2`. That's safe, because its identity already exists.
    2. Make sure no Claude Code session from yesterday is still running in a terminal (`/exit`), since it holds the bot's key store.
@@ -59,6 +64,8 @@ Background:
 8. **When the build is finished:** work through [Before making the repo public](#before-making-the-repo-public) below.
 
 **Live testing on the PC:** `sandbox/m1-test/` is gitignored. Its `.mcp.json` points the channel at `C:/Users/<you>/.agent-mesh-spike-2`, and `.claude/settings.json` has the tool permissions, statusline and hooks. Start Claude there with `.\start-claude.cmd`, which calls the winget-installed CLI (not on PATH). Don't use a `.ps1` script: the PowerShell execution policy blocks it.
+
+**Setting up a test project on another machine (or again):** `cd channel`, then `npm run init-project -- <folder> --home <bot state dir>`. It writes the same pieces the sandbox has, but into `.claude/settings.local.json` and `CLAUDE.local.md`. Not tried in a live Claude Code session yet: check on first use that the statusline shows, that the three tools run without a permission prompt, and that Claude Code offers to approve the imported rule files.
 
 ## Before making the repo public
 
@@ -91,7 +98,11 @@ npm run check           # expect: "OK: native crypto loaded" and "OK: @vector-im
 - **After installing Node with winget, open a new terminal**, otherwise `node` isn't on PATH.
 - **`createIdentity()` doesn't do user-interactive auth.** It only works on a fresh bot account that has no cross-signing identity yet. If the homeserver demands a password for uploading signing keys, that's a spike finding to note.
 
+- **`process.exit()` right at startup crashes Node 24 on Windows** with a libuv assertion (`UV_HANDLE_CLOSING`, exit code 0xC0000409) in a script that node runs from TypeScript. `init-project.ts` sets `process.exitCode` and returns instead.
+
 ## Open questions (team)
+
+0. How are bot accounts created on the homeserver? [SETUP.md](SETUP.md) only says "ask whoever runs the server". Write the real steps there.
 
 From architecture §14, still open:
 

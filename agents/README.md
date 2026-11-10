@@ -15,7 +15,9 @@ They are plain text on purpose, so the rules can be tuned without touching the c
 
 ## Install in an agent's project
 
-Import the rules from the `CLAUDE.md` of the project the agent works in. Use the path of this checkout on that machine:
+`npm run init-project -- <project folder>` in [../channel/](../channel/README.md) does this for you: it writes the imports into the project's `CLAUDE.local.md`, together with the channel server, statusline and hooks.
+
+By hand: import the rules from the `CLAUDE.md` or `CLAUDE.local.md` of the project the agent works in, with the path of this checkout on that machine. Prefer `CLAUDE.local.md` in a shared repository, because the path and the role differ per machine:
 
 ```markdown
 # worker

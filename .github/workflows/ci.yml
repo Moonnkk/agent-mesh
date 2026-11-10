@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  channel:
+    name: channel (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: channel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: channel/package-lock.json
+      - run: npm ci
+      # The crypto package downloads a prebuilt binary per platform; fail early and clearly if it didn't.
+      - name: Native crypto loads
+        run: node -e "import('@matrix-org/matrix-sdk-crypto-nodejs').then(() => console.log('OK: native crypto loaded'))"
+      - run: npm test
+      - run: npm run typecheck
+
+  spike:
+    name: e2ee spike check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: spikes/e2ee
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: spikes/e2ee/package-lock.json
+      - run: npm ci
+      - run: npm run check

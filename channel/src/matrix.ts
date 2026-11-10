@@ -5,6 +5,7 @@ import { enableBackupIfPresent } from "./backup.ts";
 import { toInbound, type Inbound } from "./filter.ts";
 import { log, logDebug } from "./log.ts";
 import { paths, type Config, type Creds } from "./state.ts";
+import { DecryptionWatch, type Undecryptable } from "./undecryptable.ts";
 
 const { MatrixClient, RustSdkCryptoStorageProvider, SimpleFsStorageProvider } = botSdk;
 // StoreType is an ambient const enum in the typings but a real object at runtime.
@@ -71,7 +72,9 @@ export async function prepare(creds: Creds, config: Config, onFatal: (err: Error
 
   const backupVersion = await enableBackupIfPresent(client);
 
-  async function start(onMessage: (ev: Inbound) => void): Promise<void> {
+  let reportTimer: ReturnType<typeof setInterval> | undefined;
+
+  async function start(onMessage: (ev: Inbound) => void, onUndecryptable?: (items: Undecryptable[]) => void): Promise<void> {
     // Only accept invites to our own rooms.
     client.on("room.invite", async (roomId: string) => {
       if (!ourRooms.has(roomId)) return logDebug(`Ignoring invite to ${roomId}`);
@@ -87,11 +90,20 @@ export async function prepare(creds: Creds, config: Config, onFatal: (err: Error
 
     // Retry failed decryptions when a room key arrives later (spike finding 5).
     const pending = new Map<string, { roomId: string; event: any; since: number }>();
+    // Still undecryptable after a minute: report it once (architecture §4.8).
+    const watch = new DecryptionWatch();
     client.on("room.failed_decryption", (roomId: string, event: any, e: Error) => {
       if (!ourRooms.has(roomId)) return;
       pending.set(event.event_id, { roomId, event, since: Date.now() });
+      watch.track({ eventId: String(event.event_id), sender: String(event.sender), room: roomId === statusRoomId ? "status" : "work", since: Date.now() });
       logDebug(`Can't decrypt ${event.event_id} from ${event.sender} yet: ${e.message}`);
     });
+    reportTimer = setInterval(() => {
+      const due = watch.due(Date.now());
+      if (!due.length) return;
+      log(`Still can't decrypt after a minute: ${due.map((d) => `${d.eventId} from ${d.sender}`).join(", ")}`);
+      onUndecryptable?.(due);
+    }, 10_000);
     client.on("to_device.decrypted", async (msg: any) => {
       if (msg.type !== "m.room_key" && msg.type !== "m.forwarded_room_key") return;
       for (const [eventId, item] of pending) {
@@ -102,6 +114,7 @@ export async function prepare(creds: Creds, config: Config, onFatal: (err: Error
         try {
           const clear = await client.crypto.decryptRoomEvent({ raw: item.event }, item.roomId);
           pending.delete(eventId);
+          watch.resolved(eventId);
           logDebug(`Late decryption worked for ${eventId}`);
           const ev = toInbound(item.roomId, clear.raw, true);
           if (ev) onMessage(ev);
@@ -111,6 +124,11 @@ export async function prepare(creds: Creds, config: Config, onFatal: (err: Error
 
     await client.start();
     log(`Connected as ${whoami.user_id} (device ${whoami.device_id}), work room ${workRoomId}` + (backupVersion ? `, key backup v${backupVersion}` : ""));
+  }
+
+  function stop(): void {
+    clearInterval(reportTimer);
+    client.stop();
   }
 
   // The SDK encrypts automatically because the rooms are encrypted.
@@ -167,5 +185,5 @@ export async function prepare(creds: Creds, config: Config, onFatal: (err: Error
     return lines.length ? lines.join("\n") : "(no messages)";
   }
 
-  return { client, me: whoami.user_id as string, workRoomId, statusRoomId, start, send, sendStatus, history, stop: () => client.stop() };
+  return { client, me: whoami.user_id as string, workRoomId, statusRoomId, start, send, sendStatus, history, stop };
 }
