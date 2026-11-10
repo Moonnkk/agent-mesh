@@ -2,15 +2,17 @@
 
 Last updated: 2026-11-10 (fresh clone in `C:\Users\brenn\Documents\agent-mesh`, branches `m4-delegation` and, on top of it, `m5-hardening`).
 
+**Picking this up on the PC? Go to [Start here on the PC](#start-here-on-the-pc-live-test-of-m3-m4-and-m5-with-one-bot).**
+
 ## TL;DR
 
 The Matrix channel for Claude Code works **two ways, live** ([channel/](channel/README.md), v0.5.0 on `m5-hardening`; the live tests were on v0.3.0). A mention in the encrypted Element room wakes a Claude Code session, and Claude answers in the room with `matrix_send`.
 
-**M3 (status and usage) is built and unit-tested, but not live-tested yet.** It covers heartbeats in a status room, the statusline and busy/idle hooks, and the `agent_status` tool. The live test needs a status room. See step 1 below.
+**M3 (status and usage) is built and unit-tested, but not live-tested yet.** It covers heartbeats in a status room, the statusline and busy/idle hooks, and the `agent_status` tool. The live test needs a status room.
 
 **M4 (delegation) is built on branch `m4-delegation`, also not live-tested.** The rules for the lead and the workers are in [agents/](agents/README.md), with `TASK.md`/`HANDOFF.md` templates and a test plan. The channel got two additions: a `usage_warning` event that starts the handoff, and the lead waking for `task.handoff`. 37 tests ✅, typecheck ✅. Pull request: [Moonnkk/agent-mesh#1](https://github.com/Moonnkk/agent-mesh/pull/1).
 
-**First M5 parts are built on branch `m5-hardening`** (on top of `m4-delegation`), unit-tested only: `npm run init-project` prepares an agent's project, the channel reports messages it can't decrypt to the status room, and GitHub Actions runs the tests on Linux and Windows. 48 tests ✅, typecheck ✅.
+**First M5 parts are built on branch `m5-hardening`** (on top of `m4-delegation`), unit-tested only: `npm run init-project` prepares an agent's project, the channel reports messages it can't decrypt to the status room, and GitHub Actions runs the tests on Linux and Windows. 48 tests ✅, typecheck ✅. Pull request: [Moonnkk/agent-mesh#2](https://github.com/Moonnkk/agent-mesh/pull/2), CI green on both systems.
 
 **Setup is now one guided run, documented in [SETUP.md](SETUP.md).** `npm run setup` waits for the invite, joins the rooms, checks encryption, and then prepares the agent's project, including a start script. These new parts of `setup.ts` talk to Matrix and are **untested** (no bot on that machine). The first real setup should watch parts 5 and 6 closely.
 
@@ -27,7 +29,7 @@ Background:
 |---|---|
 | Architecture doc | ✅ v0.2: E2EE rooms, Node instead of Bun, handoff via `TASK.md`/`HANDOFF.md` on task branches |
 | M0 server setup | 🟡 Test room "Claude Test" (`!LuIymyYZ5ZVkWTpmbhA4JAmbtx0bEUpg8_hCqrZwRGA`, encrypted) and bot `@claude-test2` exist. `@claude-test` is retired (its token is invalid now). Production bots/rooms and rate limits ⬜ |
-| M0.5 E2EE spike | 🟢 Windows 11 / Node 24.22.1 live ✅. Key backup ✅ (version 31375 for claude-test2). Linux ⬜. Identity restore on a rebuilt bot ⬜. Importing backed-up keys ❌ not supported by the binding |
+| M0.5 E2EE spike | 🟢 Windows 11 / Node 24.22.1 live ✅. Key backup ✅ (version 31375 for claude-test2). Linux: the offline check (`npm run check`: native crypto loads, SQLite store opens) passes on Ubuntu in CI since 2026-11-10; a live bot on Linux ⬜. Identity restore on a rebuilt bot ⬜. Importing backed-up keys ❌ not supported by the binding |
 | M1 channel (one-way) | ✅ Done 2026-10-29. Code in [channel/](channel/README.md): filter, debounce, backlog, setup, inspect. 11 tests ✅, typecheck ✅. Live via `npm run inspect` ✅ (Element mentions as text and as pill delivered, chatter dropped). **In Claude Code 2.1.302** (`--dangerously-load-development-channels server:matrix`) ✅: Jakob's mention reached the session and Claude answered within ~1 s |
 | M2 channel (two-way) | ✅ Done 2026-10-29. `matrix_send` (default reply to the last delivered message: mention, thread, hops) and `room_history`, rate limit 10/min. 22 tests ✅. Live in Claude Code: a mention from Element was answered in Element ("Paris."), as a reply with mention and hops 1. Threads and `room_history` are unit-tested, not yet tried live |
 | M3 status and usage | 🟡 Built 2026-10-29, **live test pending**. `statusline.ts` → `usage.json`, `hook-state.ts` → `state.json`, heartbeat publisher (start / on change / every 5 min / offline on exit), status room cache (only accepts heartbeats from the agent itself and `allowed_agents`), `agent_status` tool with account pools and §7.2 rules. 34 tests ✅, typecheck ✅. Test project `sandbox/m1-test/.claude/settings.json` already has the statusline, hooks and permission |
@@ -45,16 +47,59 @@ Background:
 - **Distribution:** later as a Claude Code plugin in our own marketplace, plus an `agent-mesh init` setup command. Secrets stay per machine. For now `npm run setup` (bot) and `npm run init-project` (project) cover it.
 - **Per-machine project files:** an agent's project gets its channel config in `.claude/settings.local.json`, `CLAUDE.local.md` and `.mcp.json`, kept out of git. They hold absolute paths and the role, which differ per machine, and the agents share the project's repository.
 
+## Start here on the PC (live test of M3, M4 and M5 with one bot)
+
+This is the next thing to do. It needs the machine that has claude-test2's state: `C:\Users\brenn\.agent-mesh-spike-2` must exist. If it doesn't, read the ⚠️ note in the TL;DR first.
+
+Nothing is merged yet. `main` is still the state that was live-tested in October (channel 0.3.0). Both pull requests wait for this test:
+
+- [Moonnkk/agent-mesh#1](https://github.com/Moonnkk/agent-mesh/pull/1): `m4-delegation` → `main`
+- [Moonnkk/agent-mesh#2](https://github.com/Moonnkk/agent-mesh/pull/2): `m5-hardening` → `m4-delegation`. CI passed on 2026-11-10, on Ubuntu and Windows.
+
+**A. Get the code.** In the PC's existing checkout (the one `sandbox/m1-test/.mcp.json` points to):
+
+```bash
+git fetch origin
+git switch m5-hardening
+cd channel
+npm install
+npm test          # expect 48 passing
+```
+
+Make sure no Claude Code session with the bot is still running (`/exit`): it holds the bot's key store.
+
+**B. Status room and the new setup (M3, M5).**
+
+1. In Element, create a room `agents-status`: **private, encryption on**. Invite `@claude-test2`. That's safe, because its identity already exists.
+2. Add `"status_room": "!<room id>"` to `C:\Users\brenn\.agent-mesh-spike-2\config.json`.
+3. Run the setup again for the existing bot. The user runs it, in their own terminal. In PowerShell: `$env:AGENT_MESH_HOME = "$HOME\.agent-mesh-spike-2"; npm run setup`. This is the first live run of the new parts. Expect:
+   - "Cross-signing identity: already set up" and a key backup line, with no login question,
+   - `Joined !…` for the status room, then "joined, encrypted" for both rooms. If the invite is missing it asks and waits,
+   - the question for a project folder. Answer with a **new** folder, `..\sandbox\m5-test`, and let it create it. Don't reuse `sandbox/m1-test`: that one has its statusline and hooks in `.claude/settings.json`, and they would run twice.
+   - four created files, and `.\start-agent.cmd` as the start command. If it says it couldn't find the `claude` command, copy the CLI's path from `sandbox/m1-test/start-claude.cmd` into `start-agent.cmd`, and add that location to `findClaude` in `channel/src/scaffold.ts`.
+
+**C. Start and check the agent (M3, M5).** In `sandbox/m5-test`, run `.\start-agent.cmd`.
+
+1. Claude Code should ask to confirm the development channel, the `matrix` server and the imported rule files (`agents/agent.md`). Note if any of the three doesn't appear.
+2. Send Claude "hi". The statusline should show model, context, 5h and 7d.
+3. Mention the bot in the work room from Element. Claude should get it and answer with `matrix_send` **without a permission prompt**.
+4. The status room should show a heartbeat like `claude-test2 (<role>, account monk): idle · 5h …% · 7d …%`.
+5. Ask Claude "what's the agent status?". `agent_status` should show `claude-test2` with real usage and the pool for account `monk`, again without a prompt.
+6. Ask Claude what its rules say about handing off a task. It should answer from `agents/agent.md`, which shows the `CLAUDE.local.md` import works.
+
+**D. Usage warning (M4).** `/exit`, set `"handoff_at_pct"` in `config.json` to a number **below** the current 5-hour percentage, start again and send "hi". A `<channel … msg_type="usage_warning">` event should arrive once: right at the start if the usage from the last session is still current, otherwise within about 15 seconds of the first reply. Claude has no task, so it should just say it won't take new work. Set the value back to 90 afterwards.
+
+**E. Shutdown.** On `/exit`, an `offline` heartbeat should appear in the status room.
+
+**F. Afterwards.**
+
+- Fix what broke on `m5-hardening`, push, and note the results in this file (status table and TL;DR).
+- If it all works: merge pull request 1 into `main`, retarget pull request 2 to `main`, merge it.
+- Not testable with one bot: the delegation rules themselves (step 6 below) and the undecryptable report. If a "can't decrypt a message" notice ever shows up in the status room, that is the report working; note it here.
+
 ## Next steps (in order)
 
-0. **Review and merge** `m4-delegation` ([pull request 1](https://github.com/Moonnkk/agent-mesh/pull/1)) into `main`, then `m5-hardening`, which builds on it.
-1. **Live-test M3 (on the machine that has claude-test2's state):**
-   1. In Element, create a room `agents-status`: **private, encryption on**. Invite `@claude-test2`. That's safe, because its identity already exists.
-   2. Make sure no Claude Code session from yesterday is still running in a terminal (`/exit`), since it holds the bot's key store.
-   3. Add `"status_room": "!<room id>"` to `C:\Users\brenn\.agent-mesh-spike-2\config.json`.
-   4. In `sandbox/m1-test/`, run `.\start-claude.cmd`, then ask Claude something so the statusline gets usage data (Pro/Max only, after the first reply).
-   5. Expect a heartbeat notice from `claude-test2` in the status room with 5h/7d percentages. Ask Claude "what's the agent status?": `agent_status` should show `claude-test2` with real usage and the pool for account `monk`.
-   6. On `/exit`, an `offline` heartbeat should appear.
+1. **Live test on the PC**: the section above.
 2. **Move the recovery keys** from `C:\Users\brenn\.agent-mesh-spike\RECOVERY_KEY.txt` (old bot, can be discarded) and `C:\Users\brenn\.agent-mesh-spike-2\RECOVERY_KEY.txt` (claude-test2) into the password manager, then delete the files.
 3. In Element: check that `claude-test2`'s session shows as cross-signed (no red icon), then verify the bot once.
 4. Optional live checks for M2: a reply inside an Element thread, `room_history`, and two bots talking to each other (hop limit).
