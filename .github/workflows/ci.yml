@@ -26,7 +26,7 @@ jobs:
       - run: npm ci
       # The crypto package downloads a prebuilt binary per platform; fail early and clearly if it didn't.
       - name: Native crypto loads
-        run: node -e "import('@matrix-org/matrix-sdk-crypto-nodejs').then(() => console.log('OK: native crypto loaded'))"
+        run: node -e "import('@matrix-org/matrix-sdk-crypto-nodejs').then(() => console.log('OK - native crypto loaded'))"
       - run: npm test
       - run: npm run typecheck
 
