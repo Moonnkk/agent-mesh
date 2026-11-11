@@ -1,6 +1,6 @@
 {
   "name": "matrix-channel",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Claude Code channel that connects an agent to end-to-end encrypted Matrix rooms (agent-mesh)",
   "type": "module",

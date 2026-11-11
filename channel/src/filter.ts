@@ -50,7 +50,9 @@ export function decide(ev: Inbound, ctx: FilterContext): Decision {
   const isHuman = ctx.allowedHumans.has(ev.sender);
   if (!isHuman && !ctx.allowedAgents.has(ev.sender)) return { wake: false, reason: "sender not on allowlist" };
 
-  const addressed = isAddressedTo(ev, ctx.me) || (ctx.isLead && ev.agent?.type === "task.create");
+  // The lead owns new tasks and reassigns handoffs, so it gets both even without a mention.
+  const forLead = ctx.isLead && (ev.agent?.type === "task.create" || ev.agent?.type === "task.handoff");
+  const addressed = isAddressedTo(ev, ctx.me) || forLead;
   if (!addressed) return { wake: false, reason: "not addressed to this agent" };
 
   if (!isHuman && (ev.agent?.hops ?? 0) >= ctx.maxHops) return { wake: false, reason: "hop limit reached" };

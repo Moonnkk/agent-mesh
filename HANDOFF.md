@@ -1,12 +1,16 @@
 # Handoff: where we left off
 
-Last updated: 2026-10-29, evening (PC).
+Last updated: 2026-11-10 (fresh clone in `C:\Users\brenn\Documents\agent-mesh`, branch `m4-delegation`).
 
 ## TL;DR
 
-The Matrix channel for Claude Code works **two ways, live** ([channel/](channel/README.md), v0.3.0). A mention in the encrypted Element room wakes a Claude Code session, and Claude answers in the room with `matrix_send`.
+The Matrix channel for Claude Code works **two ways, live** ([channel/](channel/README.md), v0.4.0). A mention in the encrypted Element room wakes a Claude Code session, and Claude answers in the room with `matrix_send`.
 
-**M3 (status and usage) is built and unit-tested (34 tests), but not live-tested yet.** It covers heartbeats in a status room, the statusline and busy/idle hooks, and the `agent_status` tool. The live test needs a status room, which we create tomorrow. See step 1 below.
+**M3 (status and usage) is built and unit-tested, but not live-tested yet.** It covers heartbeats in a status room, the statusline and busy/idle hooks, and the `agent_status` tool. The live test needs a status room. See step 1 below.
+
+**M4 (delegation) is built on branch `m4-delegation`, also not live-tested.** The rules for the lead and the workers are in [agents/](agents/README.md), with `TASK.md`/`HANDOFF.md` templates and a test plan. The channel got two additions: a `usage_warning` event that starts the handoff, and the lead waking for `task.handoff`. 37 tests ✅, typecheck ✅.
+
+**⚠️ No bot state on the machine of the 2026-11-10 session.** `C:\Users\brenn\.agent-mesh-spike-2` (claude-test2) and `sandbox/m1-test/` were not there, so nothing could be live-tested. Either that was a different machine than the PC from October, or the state is gone. If it is gone, claude-test2 can't be recovered by copying: set up a new bot with `npm run setup` (identity first, then invite) and recreate the sandbox project (see "Live testing on the PC").
 
 Background:
 - The E2EE spike passes on Windows, including key backup ([spikes/e2ee/README.md](spikes/e2ee/README.md)).
@@ -23,7 +27,8 @@ Background:
 | M1 channel (one-way) | ✅ Done 2026-10-29. Code in [channel/](channel/README.md): filter, debounce, backlog, setup, inspect. 11 tests ✅, typecheck ✅. Live via `npm run inspect` ✅ (Element mentions as text and as pill delivered, chatter dropped). **In Claude Code 2.1.302** (`--dangerously-load-development-channels server:matrix`) ✅: Jakob's mention reached the session and Claude answered within ~1 s |
 | M2 channel (two-way) | ✅ Done 2026-10-29. `matrix_send` (default reply to the last delivered message: mention, thread, hops) and `room_history`, rate limit 10/min. 22 tests ✅. Live in Claude Code: a mention from Element was answered in Element ("Paris."), as a reply with mention and hops 1. Threads and `room_history` are unit-tested, not yet tried live |
 | M3 status and usage | 🟡 Built 2026-10-29, **live test pending**. `statusline.ts` → `usage.json`, `hook-state.ts` → `state.json`, heartbeat publisher (start / on change / every 5 min / offline on exit), status room cache (only accepts heartbeats from the agent itself and `allowed_agents`), `agent_status` tool with account pools and §7.2 rules. 34 tests ✅, typecheck ✅. Test project `sandbox/m1-test/.claude/settings.json` already has the statusline, hooks and permission |
-| M4–M5 | ⬜ Not started (M4: lead `CLAUDE.md` with scheduling and handoff rules; M5: hardening) |
+| M4 delegation | 🟡 Built 2026-11-10 on branch `m4-delegation`, **live test pending** (needs two bots on two accounts). [agents/agent.md](agents/agent.md) (task flow, handoff rule §7.3), [agents/lead.md](agents/lead.md) (scheduling rule §7.2, reassigning, review), templates, test plan in [agents/README.md](agents/README.md). Channel v0.4.0: `usage_warning` event once per 5-hour window at `handoff_at_pct` (default 90), lead wakes for `task.handoff`. 37 tests ✅, typecheck ✅ |
+| M5 hardening | ⬜ Not started. Already there from M1–M2: backlog summary, send rate limit. Still open: human-only permission relay (if we want it, open question 3), reconnect/backoff review, undecryptable-event report (§4.8), trust check for sender devices (§9), 24 h run |
 
 ## Decisions made so far
 
@@ -37,7 +42,8 @@ Background:
 
 ## Next steps (in order)
 
-1. **Live-test M3 (start here tomorrow):**
+0. **Review and merge `m4-delegation`** into `main` (not pushed yet at the end of the 2026-11-10 session unless noted otherwise in git).
+1. **Live-test M3 (on the machine that has claude-test2's state):**
    1. In Element, create a room `agents-status`: **private, encryption on**. Invite `@claude-test2`. That's safe, because its identity already exists.
    2. Make sure no Claude Code session from yesterday is still running in a terminal (`/exit`), since it holds the bot's key store.
    3. Add `"status_room": "!<room id>"` to `C:\Users\brenn\.agent-mesh-spike-2\config.json`.
@@ -48,7 +54,7 @@ Background:
 3. In Element: check that `claude-test2`'s session shows as cross-signed (no red icon), then verify the bot once.
 4. Optional live checks for M2: a reply inside an Element thread, `room_history`, and two bots talking to each other (hop limit).
 5. **Linux run** on Fedora or Ubuntu with a **new bot per machine**, following [spikes/e2ee/README.md](spikes/e2ee/README.md), **identity first, then invite**. Fill in the results table.
-6. **M4:** the lead agent's `CLAUDE.md` with the scheduling rules (§7.2, using `agent_status`) and the handoff rule (§7.3), then a test with two agents.
+6. **Live-test M4** with two bots on two accounts, following the test plan in [agents/README.md](agents/README.md). This needs a second bot (e.g. on the laptop or a friend's machine), both rooms, and a test repository both can push to. Tune the rule texts in `agents/` from what the agents actually do.
 7. Optional: test **rebuilding a bot** (new login → `SPIKE_RECOVERY_KEY=… npm run spike`), and run the spike on the laptop with its own bot (e.g. `@claude-laptop`).
 8. **When the build is finished:** work through [Before making the repo public](#before-making-the-repo-public) below.
 
