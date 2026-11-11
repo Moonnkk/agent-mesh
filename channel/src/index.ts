@@ -19,8 +19,9 @@ import { startPublisher } from "./publisher.ts";
 import { acquireLock, loadConfig, loadCreds, paths, readJsonOrUndefined } from "./state.ts";
 import { buildHeartbeat, HandoffWatch, heartbeatContent, parseHeartbeat, StatusCache, summarize, type LocalState, type LocalUsage } from "./status.ts";
 import { createToolHandler, TOOLS, type ToolDeps } from "./tools.ts";
+import { undecryptableContent } from "./undecryptable.ts";
 
-const VERSION = "0.4.0";
+const VERSION = "0.5.0";
 
 const INSTRUCTIONS = [
   'Messages from the team\'s end-to-end encrypted Matrix work room arrive as <channel source="matrix" ...> events.',
@@ -180,11 +181,18 @@ async function run(): Promise<void> {
       currentTask: conversation.last?.taskId,
     });
 
-  await matrix.start((ev) => {
-    if (ev.roomId !== matrix.statusRoomId) return pipeline.handle(ev);
-    const hb = parseHeartbeat(ev.agent, ev.sender);
-    if (hb && (hb.agent === matrix.me || ctx.allowedAgents.has(hb.agent))) statusCache.update(hb, Date.now());
-  });
+  await matrix.start(
+    (ev) => {
+      if (ev.roomId !== matrix.statusRoomId) return pipeline.handle(ev);
+      const hb = parseHeartbeat(ev.agent, ev.sender);
+      if (hb && (hb.agent === matrix.me || ctx.allowedAgents.has(hb.agent))) statusCache.update(hb, Date.now());
+    },
+    // Undecryptable messages go to the humans in the status room, never to Claude (§4.8).
+    (items) => {
+      if (!matrix.statusRoomId) return;
+      matrix.sendStatus(undecryptableContent(matrix.me, items)).catch((e: any) => log("Undecryptable report failed:", e?.body?.error ?? e?.message ?? e));
+    },
+  );
 
   if (matrix.statusRoomId) {
     const publisher = startPublisher({
