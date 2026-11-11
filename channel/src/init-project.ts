@@ -1,0 +1,118 @@
+// Prepares a project folder for an agent:  npm run init-project -- <project folder> [--home <dir>] [--lead | --worker]
+//
+// Writes or merges, keeping what is already there:
+//   .mcp.json                     the matrix channel server
+//   .claude/settings.local.json   tool permissions, statusline, busy/idle hooks
+//   CLAUDE.local.md               imports the agent rules (agents/agent.md, plus lead.md for the lead)
+//   start-agent.cmd / .sh         starts Claude Code with the channel
+//
+// They hold paths of this machine, so in a git repository the ones created here are
+// added to .git/info/exclude. Run `npm run setup` first: lead or worker comes from config.json.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { findClaude, mergeMcp, mergeRules, mergeSettings, START_MARKER, startScript, type ScaffoldOptions } from "./scaffold.ts";
+
+// A problem the user can fix. Thrown instead of process.exit(), which crashes Node on Windows this early (libuv assertion).
+class Problem extends Error {}
+
+function readJsonFile(file: string): Record<string, any> | undefined {
+  if (!fs.existsSync(file)) return undefined;
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    throw new Problem(`${file} exists but is not valid JSON. Fix or remove it, then run this again.`);
+  }
+}
+
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  const flag = (name: string) => args.includes(name);
+  const homeIndex = args.indexOf("--home");
+  const homeArg = homeIndex >= 0 ? args[homeIndex + 1] : undefined;
+  const project = args.find((a, i) => !a.startsWith("--") && (homeIndex < 0 || i !== homeIndex + 1));
+
+  if (!project) throw new Problem("Usage: npm run init-project -- <project folder> [--home <bot state dir>] [--lead | --worker]");
+  if (homeIndex >= 0 && !homeArg) throw new Problem("--home needs a folder.");
+  const projectDir = path.resolve(project);
+  if (!fs.existsSync(projectDir) || !fs.statSync(projectDir).isDirectory()) throw new Problem(`${projectDir} is not a folder. Create it first.`);
+
+  // --home overrides AGENT_MESH_HOME for reading config.json, the same way statusline.ts does it.
+  if (homeArg) process.env.AGENT_MESH_HOME = path.resolve(homeArg);
+  const customHome = process.env.AGENT_MESH_HOME ? path.resolve(process.env.AGENT_MESH_HOME) : undefined;
+  const { paths, readJsonOrUndefined } = await import("./state.ts");
+
+  const config = readJsonOrUndefined<Record<string, unknown>>(paths.config);
+  const lead = flag("--lead") || (!flag("--worker") && config?.is_lead === true);
+
+  const channelDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const options: ScaffoldOptions = { channelDir, agentsDir: path.resolve(channelDir, "../agents"), home: customHome, lead };
+
+  // Read and merge everything before writing anything, so a broken file stops us with nothing half-done.
+  const mcp = mergeMcp(readJsonFile(path.join(projectDir, ".mcp.json")), options);
+  const { settings, replacedStatusLine } = mergeSettings(readJsonFile(path.join(projectDir, ".claude/settings.local.json")), options);
+  const rulesFile = path.join(projectDir, "CLAUDE.local.md");
+  const rules = mergeRules(fs.existsSync(rulesFile) ? fs.readFileSync(rulesFile, "utf8") : undefined, options);
+
+  const claude = findClaude({
+    platform: process.platform,
+    pathVar: process.env.PATH ?? "",
+    home: os.homedir(),
+    localAppData: process.env.LOCALAPPDATA,
+    exists: (file) => fs.existsSync(file),
+  });
+  const start = startScript(process.platform, claude.command);
+  const startFile = path.join(projectDir, start.name);
+  const startIsOurs = !fs.existsSync(startFile) || fs.readFileSync(startFile, "utf8").includes(START_MARKER);
+
+  const created: string[] = [];
+  const write = (relative: string, content: string): void => {
+    const file = path.join(projectDir, relative);
+    const isNew = !fs.existsSync(file);
+    if (isNew) created.push(relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+    console.log(`  ${isNew ? "created" : "updated"} ${relative}`);
+  };
+  const json = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
+
+  console.log(`Preparing ${projectDir} for a ${lead ? "lead" : "worker"} agent (bot state: ${paths.home}):\n`);
+  write(".mcp.json", json(mcp));
+  write(".claude/settings.local.json", json(settings));
+  write("CLAUDE.local.md", rules);
+  if (startIsOurs) {
+    write(start.name, start.content);
+    if (process.platform !== "win32") fs.chmodSync(startFile, 0o755);
+  } else {
+    console.log(`  kept ${start.name} (not written by this command)`);
+  }
+
+  // Keep the machine-specific files we created out of git, without touching the shared .gitignore.
+  const exclude = path.join(projectDir, ".git/info/exclude");
+  const inGit = fs.existsSync(path.join(projectDir, ".git/info"));
+  if (inGit) {
+    const current = fs.existsSync(exclude) ? fs.readFileSync(exclude, "utf8") : "";
+    const lines = current.split(/\r?\n/);
+    const missing = created.map((f) => `/${f}`).filter((l) => !lines.includes(l));
+    if (missing.length) {
+      fs.writeFileSync(exclude, current + (current && !current.endsWith("\n") ? "\n" : "") + missing.join("\n") + "\n");
+      console.log(`  added to .git/info/exclude: ${missing.join(", ")}`);
+    }
+  }
+
+  console.log("");
+  if (replacedStatusLine) console.log(`Note: replaced the previous statusline command (${replacedStatusLine}). The channel needs its own to read usage.\n`);
+  if (inGit && !created.includes(".mcp.json")) console.log("Note: .mcp.json existed already and now holds a path of this machine. Don't commit that change if the file is shared.\n");
+  if (!config) console.log(`Note: no ${paths.config} yet. Run \`npm run setup\` before starting the agent.\n`);
+  if (!claude.found) console.log("Note: couldn't find the `claude` command. Install Claude Code, or put the full path to it into the start script.\n");
+  const startCommand = process.platform === "win32" ? `.\\${start.name}` : `./${start.name}`;
+  console.log(`Start the agent in that folder with:\n\n   ${startIsOurs ? startCommand : "claude --dangerously-load-development-channels server:matrix"}\n`);
+  console.log("On the first start, Claude Code asks you to confirm the development channel, the MCP server and the imported rule files.");
+}
+
+main().catch((e) => {
+  if (!(e instanceof Problem)) throw e;
+  console.error(e.message);
+  process.exitCode = 1;
+});

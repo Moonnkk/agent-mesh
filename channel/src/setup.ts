@@ -4,9 +4,11 @@
 // 2. Creates the bot's cross-signing identity and recovery key.
 // 3. Creates (or reuses) the server-side key backup.
 // 4. Writes config.json (work room, allowlists, role).
-// 5. Tells you to invite the bot ONLY NOW, after its identity exists (spike finding 2).
+// 5. Asks you to invite the bot ONLY NOW, after its identity exists (spike finding 2), waits, and joins the rooms.
+// 6. Prepares the project the agent works in (runs init-project).
 //
 // Safe to run again: existing device, identity, backup and config are kept.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -115,26 +117,79 @@ async function main(): Promise<void> {
     const config = readJson<Record<string, any>>(paths.config);
 
     const rooms = [config.work_room, config.status_room].filter(Boolean) as string[];
-    const joined: string[] = await client.getJoinedRooms();
-    const missing: string[] = [];
-    for (const room of rooms) {
-      const roomId = await client.resolveRoom(room).catch(() => room);
-      if (!joined.includes(roomId)) missing.push(room);
-    }
+    const notJoined = await joinRooms(client, whoami.user_id, rooms);
+    const projectReady = await prepareProject();
 
-    const entry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "index.ts");
-    console.log("\nSetup done.");
-    if (missing.length) {
-      console.log(`\n1. Now invite ${whoami.user_id} to: ${missing.join(", ")}`);
-      console.log("   (Only now: its identity exists, so other clients will share room keys with it.)");
-    }
-    console.log(`\n${missing.length ? "2" : "1"}. Add this to the .mcp.json of the project the agent works in:\n`);
-    console.log(JSON.stringify({ mcpServers: { matrix: { command: "node", args: [entry.replaceAll("\\", "/")] } } }, null, 2));
-    console.log(`\n${missing.length ? "3" : "2"}. Start the agent there with:\n\n   claude --dangerously-load-development-channels server:matrix\n`);
+    const todo = [
+      ...(fs.existsSync(paths.recoveryKey) ? [`Move the recovery key from ${paths.recoveryKey} into your password manager, then delete the file.`] : []),
+      ...(notJoined.length ? [`Invite ${whoami.user_id} to ${notJoined.join(" and ")}, then run \`npm run setup\` again to check.`] : []),
+      ...(projectReady ? [] : [`Prepare the agent's project: npm run init-project -- <project folder>${homeFlag()}`]),
+    ];
+    console.log(todo.length ? "\nSetup done, except for:\n" : "\nSetup done. Start the agent with the command shown above.");
+    todo.forEach((t, i) => console.log(`${i + 1}. ${t}`));
+    console.log("");
   } finally {
     release();
   }
   process.exit(0);
+}
+
+const homeFlag = () => (process.env.AGENT_MESH_HOME ? ` --home "${paths.home.replaceAll("\\", "/")}"` : "");
+
+// Waits for the invite and joins right here, so one run of setup ends with a bot that is in its rooms.
+// Returns the rooms the bot is still not in.
+async function joinRooms(client: any, me: string, rooms: string[]): Promise<string[]> {
+  const resolve = (room: string): Promise<string> => client.resolveRoom(room).catch(() => room);
+  const notJoined = async () => {
+    const joined: string[] = await client.getJoinedRooms();
+    const out: string[] = [];
+    for (const room of rooms) if (!joined.includes(await resolve(room))) out.push(room);
+    return out;
+  };
+
+  let missing = await notJoined();
+  for (let asked = false; missing.length; asked = true) {
+    // Joining works as soon as the invite is there (also one from before this run).
+    for (const room of missing) {
+      try {
+        await client.joinRoom(await resolve(room));
+        console.log(`Joined ${room}.`);
+      } catch (e: any) {
+        if (asked) console.log(`Can't join ${room} yet: ${e?.body?.error ?? e?.message ?? e}`);
+      }
+    }
+    missing = await notJoined();
+    if (!missing.length) break;
+    if (!process.stdin.isTTY) return missing;
+    console.log(`\nNow invite ${me} to: ${missing.join(", ")}`);
+    console.log("(Only now: its identity exists, so other clients will share room keys with it.)");
+    const answer = await ask("Press Enter when the bot is invited, or type 'later' to skip: ");
+    if (answer.toLowerCase() === "later") return missing;
+  }
+
+  for (const room of rooms) {
+    const roomId = await resolve(room);
+    const encrypted = await client.crypto.isRoomEncrypted(roomId).catch(() => false);
+    console.log(encrypted ? `Room ${room}: joined, encrypted.` : `⚠ Room ${room} is NOT encrypted. The channel refuses unencrypted rooms: create a new room with encryption on.`);
+  }
+  return [];
+}
+
+// Runs init-project for the folder the user names. Returns false if they skipped it or it failed.
+async function prepareProject(): Promise<boolean> {
+  if (!process.stdin.isTTY) return false;
+  console.log("\nWhich project folder does this agent work in? It gets the channel, statusline, hooks, rules and a start script.");
+  const folder = await ask("Project folder (Enter to skip): ");
+  if (!folder) return false;
+  const projectDir = path.resolve(folder);
+  if (!fs.existsSync(projectDir)) {
+    if ((await ask(`${projectDir} doesn't exist. Create it? [Y/n]: `)).toLowerCase().startsWith("n")) return false;
+    fs.mkdirSync(projectDir, { recursive: true });
+  }
+  console.log("");
+  const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "init-project.ts");
+  const result = spawnSync(process.execPath, [script, projectDir, ...(process.env.AGENT_MESH_HOME ? ["--home", paths.home] : [])], { stdio: "inherit" });
+  return result.status === 0;
 }
 
 main().catch((e) => {
