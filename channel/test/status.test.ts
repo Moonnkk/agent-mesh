@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { formatUsageWarning } from "../src/format.ts";
 import {
   buildHeartbeat,
   changedEnough,
   effectivePct,
+  HandoffWatch,
   heartbeatContent,
   parseHeartbeat,
   pools,
@@ -87,6 +89,27 @@ test("summary lists agents and pools", () => {
   assert.match(s, /@a:x \[worker, account monk\]: idle, last seen 0 min ago, 5h 20%/);
   assert.match(s, /- monk: 5h 20%, 7d 30% → can take work/);
   assert.equal(summarize([], NOW, 1), "No agent status yet (no heartbeats received).");
+});
+
+test("handoff warning fires once per 5-hour window, at the threshold", () => {
+  const usage = (pct: number, resets = inAnHour) => ({ five_hour: { used_percentage: pct, resets_at: resets }, ts: NOW });
+  const w = new HandoffWatch(90);
+  assert.equal(w.check(undefined, NOW), null);
+  assert.equal(w.check(usage(89), NOW), null);
+  assert.equal(w.check(usage(95, NOW / 1000 - 1), NOW), null); // window already reset
+  assert.equal(w.check(usage(90), NOW)?.used_percentage, 90);
+  assert.equal(w.check(usage(97), NOW + 60_000), null); // same window: stay quiet
+  assert.equal(w.check(usage(97, inAnHour + 30), NOW + 60_000), null); // reset time jitters: still the same window
+  const nextWindow = NOW + 2 * 3600_000;
+  assert.equal(w.check(usage(20, inAnHour + 18000), nextWindow), null);
+  assert.equal(w.check(usage(91, inAnHour + 18000), nextWindow)?.used_percentage, 91);
+});
+
+test("usage warning is a channel event from the channel itself", () => {
+  const p = formatUsageWarning({ used_percentage: 91.6, resets_at: 1_800_003_600 }, 90);
+  assert.deepEqual(p.meta, { msg_type: "usage_warning", five_hour_pct: "92", resets_at: "1800003600" });
+  assert.match(p.content, /5-hour usage is at 92% \(handoff threshold 90%, resets \d\d:\d\d UTC\)/);
+  assert.match(p.content, /task\.handoff/);
 });
 
 test("publish early only on meaningful changes", () => {
