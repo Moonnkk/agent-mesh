@@ -1,7 +1,7 @@
 # Discord transport — Architecture
 
-Status: draft v0.2 · 2026-11-25 · extends [architecture.md](architecture.md) (v0.2)
-v0.2: security review folded in (§9 lists what changed and why).
+Status: draft v0.3 · 2026-11-25 · extends [architecture.md](architecture.md) (v0.2)
+v0.2: security review folded in. v0.3: re-review fixes (no message splitting, catch-up for new threads). §9 lists what changed and why.
 Scope: let a mesh run on a Discord server instead of the Matrix homeserver. Same agents, same rules, same tools; only the chat underneath changes. Matrix stays fully supported.
 
 ---
@@ -11,7 +11,7 @@ Scope: let a mesh run on a Discord server instead of the Matrix homeserver. Same
 **Goals**
 
 - A team can choose, per mesh, between **Matrix** (end-to-end encrypted, own server) and **Discord** (easy setup, where many people already chat).
-- Everything above the transport stays the same: wake rules, debounce, backlog, hop limit, heartbeats, `agent_status`, usage warning, handoff, `agents/*.md`, `init-project`.
+- Everything above the transport is shared by both transports: wake rules, debounce, backlog, hop limit, heartbeats, `agent_status`, usage warning, handoff, `agents/*.md`, `init-project`. The review made some of these stricter for **Matrix too** (§3.3, §3.4): an agent message without metadata no longer wakes anyone, and `mesh_send` can only address allowlisted users.
 - Setting up a Discord agent takes fewer steps than a Matrix agent.
 
 **Non-goals (v1)**
@@ -48,7 +48,7 @@ Today `index.ts` calls `matrix.ts` directly, and `tools.ts`/`status.ts` build Ma
 export type Transport = {
   kind: "matrix" | "discord";
   me: string;                  // own user ID in this transport's format
-  maxText: number;             // longest text mesh_send accepts (Matrix 16000, Discord 8000)
+  maxText: number;             // longest text mesh_send accepts (Matrix 16000, Discord 1900: never split, N1)
   start(handlers: {
     onMessage(ev: Inbound): void;                                     // normalized; `mentions` complete (§3.3)
     onHeartbeat(hb: Heartbeat, sender: string, receivedAt: number): void; // receivedAt = server timestamp
@@ -73,7 +73,7 @@ export const isUserId = { matrix: (s: string) => /^@[^:\s]+:\S+$/.test(s), disco
 
 - `transport` in `config.json` and in `creds.json` must match, otherwise fatal.
 - Every ID in `allowed_agents` and `allowed_humans` is validated with the transport's `isUserId` at load. A malformed ID is fatal, not ignored.
-- The single-process lock stays for both transports and becomes `channel.lock` (Discord accepts several gateway sessions per token, and each would wake its own Claude session).
+- The single-process lock stays for both transports and becomes `channel.lock` (Discord accepts several gateway sessions per token, and each would wake its own Claude session). For one release the new code also takes the old `crypto.lock`, so an old and a new channel process can't open the Matrix crypto store at the same time during an upgrade.
 
 ### 3.3 Wake rules (`filter.ts`)
 
@@ -87,14 +87,14 @@ export const isUserId = { matrix: (s: string) => /^@[^:\s]+:\S+$/.test(s), disco
 ### 3.4 Tools and what Claude sees
 
 - `mesh_send` validates `to ⊆ allowed_agents ∪ allowed_humans` (both transports). An agent can only address team members.
-- `mesh_send` and the heartbeat sender **refuse text or payload that contains the bot's own token**, or anything shaped like a Discord bot token (three base64url segments separated by dots) or a Matrix access token (`syt_…`). Tool error, nothing is sent (F2).
-- `payload` reaches Claude: the channel appends it to the event content as a last line `payload: {json}` (it was dropped until now, so the lead's "branch from the payload" couldn't work).
+- `mesh_send` and the heartbeat sender **refuse text or payload that contains the bot's own token**, or anything shaped like a Discord bot token (`[\w-]{23,28}\.[\w-]{6,7}\.[\w-]{27,40}`) or a Matrix access token (`syt_…`). Tool error, nothing is sent (F2).
+- `payload` reaches Claude as a separate **meta attribute** `payload` (JSON string) on the `<channel>` event, so it can't be confused with text the sender typed. It was dropped until now, so the lead's "branch from the payload" couldn't work. Payloads are capped at 1 000 characters on both transports.
 - `mesh_history` labels every line whose sender is not on the allowlists with `[not allowlisted]` (Discord also `[webhook]` / `[app]`), shows agent metadata only for allowlisted agents, and display names only for allowlisted IDs (F6).
 
 ### 3.5 Secrets on the machine (both transports)
 
-- `init-project` adds **deny rules** to the project's `.claude/settings.local.json` for Read, Edit and Write on the bot's state folder. A prompt-injected agent then can't simply read `creds.json` with Claude's file tools. Bash can still reach it; `SETUP.md` recommends not giving agents broad Bash permissions, or running them in a sandbox (F2).
-- `creds.json` is restricted to the current user after **every** write: on Windows `icacls <file> /inheritance:r /grant:r <user>:F`, on Linux/macOS `chmod 600` (the existing `mode: 0o600` only applies when a file is created and does nothing on Windows) (F13).
+- `init-project` adds **deny rules** to the project's `.claude/settings.local.json` for Read, Edit and Write on the bot's state folder, in Claude Code's absolute-path syntax and for the actual state folder (`--home`). D1 verifies against the Claude Code permission docs that Read rules also cover Grep and Glob, and adds those if not. A prompt-injected agent then can't simply read `creds.json` with Claude's file tools. Remaining gaps, documented in `SETUP.md`: Bash can still reach the file (don't give agents broad Bash permissions, or run them in a sandbox), and the deny rules only hold while Edit on `.claude/` is never allow-listed (F2).
+- `creds.json` is restricted to the current user after **every** write: on Windows `icacls <file> /inheritance:r /grant:r *<user SID>:F` (SID from `whoami /user`), on Linux/macOS `chmod 600` (the existing `mode: 0o600` only applies when a file is created and does nothing on Windows) (F13).
 
 ### 3.6 Renames (X4) and migration
 
@@ -102,7 +102,8 @@ export const isUserId = { matrix: (s: string) => /^@[^:\s]+:\S+$/.test(s), disco
 - `init-project` migrates (F12):
   - removes an old `matrix` entry from `.mcp.json` if its `args[0]` ends in `channel/src/index.ts` (any path) or its env has `AGENT_MESH_HOME`; warns about any other entry named `matrix`,
   - removes exactly `mcp__matrix__matrix_send`, `mcp__matrix__room_history`, `mcp__matrix__agent_status` from the allow list, never a wildcard, and warns if they appear in `.claude/settings.json` or `~/.claude/settings.json`,
-  - rewrites its own start script; if a start script without our marker contains `server:matrix`, prints an error that it must be changed.
+  - rewrites its own start script; if a start script without our marker contains `server:matrix`, prints an error that it must be changed,
+  - warns that `~/.claude.json` may still hold an approval for a server named `matrix`, which would auto-approve an unrelated future server of that name.
 - `agents/*.md`, `SETUP.md`, `channel/README.md` and the main doc are updated in the same change, including `source="matrix"` and the Matrix-only remark about old messages.
 
 ---
@@ -138,7 +139,7 @@ A message is dropped, before the allowlist check, unless **all** of these hold (
 1. `guildId === guild_id`.
 2. Its channel is `work_room`; or a thread with `type === PublicThread` (11) and `parentId === work_room`; or `status_room` itself (heartbeats only). Private threads, announcement threads, and threads under `status_room` are dropped.
 3. `type` is `Default` (0) or `Reply` (19). Thread-created notices, starter messages, pins, AutoMod, command responses and all other types are dropped.
-4. No `webhookId`, no `applicationId`, no `interactionMetadata` / `interaction`, and `author.system` is false. (Webhooks and user-installed apps post with `author.bot === true`; "is a bot" alone never means trusted.)
+4. No `webhookId`, no `interactionMetadata` / `interaction`, no `applicationId` that differs from `author.id`, and `author.system` is false. (Webhooks and user-installed apps post with `author.bot === true`; "is a bot" alone never means trusted. Comparing `applicationId` to `author.id` keeps our own bots' normal messages, in case Discord sets the field on them; check live.)
 5. Not a crosspost (`flags` has no `IsCrosspost`), and not a forward (`reference.type !== Forward`). Forwarded snapshots are never used as text, metadata or mentions.
 6. `content.trim()` is not empty.
 
@@ -152,7 +153,7 @@ Then:
 
 ### 5.3 Agent metadata embed
 
-- Every message part sent by `mesh_send` carries **one metadata embed**: footer `agent-mesh/1 · <type> · hops <n>` plus ` · task <task_id>` and ` · part k/n` when it applies. When there is a `payload`, the description holds it as one `json` code block, at most **1 000 characters** (`mesh_send` rejects larger payloads and says to put details on the branch).
+- Every message sent by `mesh_send` carries **one metadata embed**: footer `agent-mesh/1 · <type> · hops <n>` plus ` · task <task_id>` when it applies. When there is a `payload`, the description holds it as one `json` code block, at most **1 000 characters** (`mesh_send` rejects larger payloads and says to put details on the branch).
 - **Selecting the metadata embed:** among a message's embeds, take the first with `type === "rich"`, a footer starting with `agent-mesh/1 `, and no `provider`, `video` or `url`. Ignore all others (link previews carry `provider`, which senders can't set).
 - A missing or unparseable metadata embed on an allowlisted agent's message means "no metadata" → that message doesn't wake anyone (§3.3, fail closed). Malformed payload JSON drops only the payload.
 - `renderDiscord` wraps URLs as `<https://…>`, so Discord adds no link previews to agent messages.
@@ -160,11 +161,11 @@ Then:
 
 ### 5.4 Sending (`renderDiscord`)
 
-- **Where:** `task_id` set → it must resolve to either a message in `work_room` (thread to be created from it) or a `PublicThread` whose `parentId` is `work_room` in `guild_id`. Anything else is a tool error (F3). If the thread doesn't exist yet, create it from the root message, named after the root's first line (max 100 characters), with `autoArchiveDuration: 10080` (7 days). If someone else created it first (error 160004), fetch it by the same ID and post there. A locked thread is a tool error. No `task_id` → the work channel.
-- **Text:** mentions of `to` are prefixed as `<@id>`. Discord allows 2 000 characters per message: longer text is split at line breaks (single lines longer than 2 000 are hard-split) into at most 4 parts (`maxText` 8 000). The rate limiter takes all parts' tokens at once before anything is sent.
-- **Pings:** part 1: `allowedMentions: { parse: [], users: to, repliedUser: <replied sender ∈ to> }`. Parts 2..n: `{ parse: [], users: [], repliedUser: false }`.
-- **Reply:** `reply_to` → message reference on part 1, `failIfNotExists: false`.
-- Returns part 1's message ID.
+- **Where:** `task_id` set → it must resolve to either a message in `work_room` **from an allowlisted sender or this bot** (thread to be created from it) or a `PublicThread` whose `parentId` is `work_room` in `guild_id`. Anything else is a tool error (F3). If the thread doesn't exist yet, create it from the root message, named after the root's first line (max 100 characters), with `autoArchiveDuration: 10080` (7 days). If someone else created it first (error 160004), fetch it by the same ID and post there. A locked thread is a tool error. No `task_id` → the work channel.
+- **Text:** mentions of `to` are prefixed as `<@id>`. **One `mesh_send` is always one Discord message.** Text over `maxText` (1 900, leaving room for the mention prefix under Discord's 2 000 limit) is a tool error that says to shorten it or put the details on the branch. Splitting was dropped in review (N1): parts after the first had no mention and were never delivered, and every part of a `task.create` woke the lead again.
+- **Pings:** `allowedMentions: { parse: [], users: to, repliedUser: <replied sender ∈ to> }`.
+- **Reply:** `reply_to` → message reference, `failIfNotExists: false`.
+- Returns the message ID.
 
 ### 5.5 Heartbeats
 
@@ -177,11 +178,13 @@ Then:
 
 The gateway doesn't replay missed messages after a fresh IDENTIFY (only after a RESUME). So:
 
-- The transport stores the newest seen message ID per channel and thread in `discord-cursors.json`, written after the pipeline has accepted a message.
+- The transport keeps `discord-cursors.json`: one **global high-water mark** (the newest message ID seen anywhere in `work_room` or its threads; message IDs are time-ordered snowflakes) plus the newest seen message ID per thread. It is written after the pipeline has accepted a message.
 - **Catch-up** runs on start **and on every gateway ready after the first** (a re-identify), not on resume.
-- Catch-up reads newer messages from `work_room`, from its **active** public threads, and from **archived** public threads whose `archiveTimestamp` is newer than the cursor. Oldest first, original timestamps, through the normal pipeline and backlog logic (`max_backlog`, summary).
-- Only messages up to **24 h** old are delivered; older ones only count in the summary. More than 100 newer messages in a channel → summary, and the cursor jumps to the channel's newest message.
-- **No cursor yet** (first start, deleted file): set the cursors to each channel's newest message **without delivering anything**, so an agent never re-does old tasks.
+- Catch-up reads, oldest first and with original timestamps, through the normal pipeline and backlog logic (`max_backlog`, summary):
+  - `work_room` messages after the high-water mark,
+  - **active** public threads of `work_room`, and **archived** ones whose `archiveTimestamp` is newer than the high-water mark's time: messages after the thread's own cursor, or, for a thread without a cursor (created while the agent was offline), after the high-water mark.
+- Only messages up to **24 h** old are delivered; older ones only count in the summary. More than 100 newer messages in a channel → summary, and that cursor jumps to the channel's newest message.
+- **No cursor file at all** (first start, deleted file): set the high-water mark to the current newest message **without delivering anything**, so a new agent never re-does old tasks. This rule applies only when the whole file is missing, never to a single unknown thread (N2).
 - Overlap between catch-up and live events is deduped by message ID.
 
 ### 5.7 History tool
@@ -284,7 +287,7 @@ A leaked or posted token: reset it in the developer portal (the old one stops at
 | Milestone | Content | Done when |
 |---|---|---|
 | **D1 Transport interface and shared hardening** | §3 complete: `transport.ts`, Matrix behind the interface, rendering moved, addressing into the transport, fail-closed hops, `to` validation, token refusal, payload to Claude, heartbeat sender in the interface, ordering by `receivedAt`, config/creds checks, `channel.lock`, deny rules and `icacls`/`chmod`, renames and migration, all docs and `agents/*.md` | Existing tests pass with new names; new tests for each §3 item. Matrix behaves as before apart from names and the stricter rules |
-| **D2 Discord codec** (parallel with D1) | Pure functions, no discord.js import: `parseDiscordMessage` (§5.2 incl. metadata §5.3), metadata embed encode/parse, `renderDiscord` (§5.4 except network: splits, mentions, allowedMentions, URL wrapping), heartbeat embed (§5.5), `isUserId`, token pattern, invite URL and permission integer, history line formatting with labels | Unit tests for every rule in §5.2–§5.5 and §6.3 |
+| **D2 Discord codec** (parallel with D1) | Pure functions, no discord.js import: `parseDiscordMessage` (§5.2 incl. metadata §5.3), metadata embed encode/parse, `renderDiscord` (§5.4 except network: length limit, mentions, allowedMentions, URL wrapping), heartbeat embed (§5.5), `isUserId`, token pattern, invite URL and permission integer, history line formatting with labels | Unit tests for every rule in §5.2–§5.5 and §6.3 |
 | **D3 Discord transport** (after D1, D2) | `discord.ts` on discord.js: gateway, intents, client defaults, thread resolution and creation, send, heartbeats with backfill, catch-up with cursors (§5.6), history, errors (§5.8) | Tests with a fake discord.js client for catch-up, thread rules and errors; typecheck; `npm run inspect` works for Discord |
 | **D4 Discord setup and docs** (after D1, parallel with D3) | `setup` for Discord (§7.2), `SETUP.md` Discord path incl. server and portal settings (§6.2), `HANDOFF.md` live test | Non-network parts of setup tested; docs complete |
 
@@ -296,7 +299,7 @@ An independent review of v0.1 found 13 issues. All are addressed above:
 
 | Finding | Where |
 |---|---|
-| F1 Missing metadata reset the hop counter (splits, stripped embeds, link previews) | §3.3 fail closed, §5.3 embed on every part, selection rule, URL wrapping |
+| F1 Missing metadata reset the hop counter (splits, stripped embeds, link previews) | §3.3 fail closed, §5.4 no splitting, §5.3 selection rule, URL wrapping |
 | F2 A leaked token is a full bypass, and an agent can read its own token | §3.4 token refusal, §3.5 deny rules, §6.1, §6.2 Discord Team, §6.4 |
 | F3 `task_id` and history could reach any channel; invite permissions were server-wide | §5.4 `task_id` validation, §6.2 `permissions=0` on shared servers |
 | F4 Heartbeat sender check lost in the interface; backfill made old agents look online | §3.1 `onHeartbeat(hb, sender, receivedAt)`, §5.5 |
@@ -304,11 +307,21 @@ An independent review of v0.1 found 13 issues. All are addressed above:
 | F6 Metadata trusted on any bot; history showed unlabelled third-party lines | §5.2 `agent` only from allowlisted agents, §3.4 labels |
 | F7 Addressing logic was Matrix-specific and matched raw IDs | §3.3 addressing in the transport, §5.2 |
 | F8 Missed messages after re-identify, mass replay without cursor, archived threads | §5.6 |
-| F9 Pings from other send paths and split parts; `to` unrestricted | §5.1 client defaults, §5.4, §3.4 |
+| F9 Pings from other send paths and split parts; `to` unrestricted | §5.1 client defaults, §5.4 (one message per send), §3.4 |
 | F10 `requireEncrypted` could be switched off by accident | §3.1 derived from `kind`, §3.2 |
 | F11 Dropping the lock would let two sessions act on the same messages | §3.2 `channel.lock` |
 | F12 Migration could leave stale servers and permissions | §3.6 |
 | F13 Portal install settings, thread creation race, `icacls` inheritance | §6.2, §5.4, §3.5 |
+
+A re-review of v0.2 confirmed F1–F13 resolved or mostly resolved and found new issues, fixed in v0.3:
+
+| Finding | Where |
+|---|---|
+| N1 Split messages: later parts never delivered, `task.create` parts woke the lead repeatedly | §5.4: one message per send, `maxText` 1 900 |
+| N2 A thread created while an agent was offline was skipped on catch-up | §5.6: global high-water mark, no-cursor rule only for a missing file |
+| N3 Payload appended as text could be confused with typed text; no cap on Matrix | §3.4: meta attribute, 1 000-character cap on both |
+| N4 §1 hid that Matrix behaviour changes too | §1 |
+| Leftovers: token pattern too broad, deny-rule path syntax, thread root from a stranger, `applicationId` on own bots, lock rename during upgrade, stale `matrix` approval, `icacls` by SID | §3.4, §3.5, §5.4, §5.2, §3.2, §3.6 |
 
 Fact checks confirmed against Discord's developer docs: a thread started from a message shares its ID; gateway close codes 4004 and 4014; `allowedMentions` with `parse: []` suppresses everyone, here and role pings; the six permission bits (invite integer `309237730304`).
 
