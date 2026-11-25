@@ -10,11 +10,11 @@ A human mentions you with a request, or posts a `task.create`.
 
 1. Decide whether it is one task or several. Split when the parts can be done on separate branches without waiting for each other. Don't split small work: every task costs an assignment, a claim and a review.
 2. For each task:
-   1. If the request wasn't already a `task.create`, announce it with `matrix_send` and `type: "task.create"` (one line: what the task is). The event ID that `matrix_send` returns is the `task_id`. If it was a `task.create`, its `event_id` is the `task_id`.
+   1. If the request wasn't already a `task.create`, announce it with `mesh_send` and `type: "task.create"` (one line: what the task is). The event ID that `mesh_send` returns is the `task_id`. If it was a `task.create`, its `event_id` is the `task_id`.
    2. Create the branch `task/<slug>` from the main branch. Write `TASK.md` in its root from the `TASK.md` template in the mesh templates folder your `CLAUDE.md` names (headings: Goal, Spec, Constraints, Done when, Out of scope). Commit and push.
    3. Assign it (next section).
 
-`TASK.md` must be enough to do the task without the Matrix thread: the next agent may not be able to read it.
+`TASK.md` must be enough to do the task without the thread: the next agent may not be able to read it (on Matrix, nobody can decrypt messages from before they joined).
 
 ## Choosing who gets a task
 
@@ -30,9 +30,9 @@ You may do a small task yourself instead of delegating it, if your own pool is e
 
 ## Assigning
 
-Send `matrix_send` with:
+Send `mesh_send` with:
 
-- `type: "task.assign"`, `task_id`, `to: ["<agent's Matrix ID>"]`
+- `type: "task.assign"`, `task_id`, `to: ["<agent's user ID>"]`
 - `payload: { "branch": "task/<slug>" }`
 - text: one or two sentences on the goal, then "Details in TASK.md on the branch."
 
@@ -42,7 +42,7 @@ Expect a `task.claim`. If the agent refuses or doesn't claim within about 10 min
 
 ## When a handoff arrives (`task.handoff`)
 
-1. Check that the branch from the payload is pushed and has a `HANDOFF.md`. If not, ask the sender once to push it.
+1. Check that the branch from the `payload` attribute is pushed and has a `HANDOFF.md`. If not, ask the sender once to push it.
 2. Choose a new agent with the rules above. **Prefer a different account pool** than the one that just ran out; an agent on the same account has the same limit.
 3. Assign as above, with `payload: { "branch": "task/<slug>", "handoff": true }` and the text "Continue from TASK.md and HANDOFF.md on the branch."
 4. If nobody is eligible, queue the task as in rule 5 above.
@@ -55,6 +55,6 @@ Expect a `task.claim`. If the agent refuses or doesn't claim within about 10 min
 
 ## Keeping track
 
-- You have no memory across restarts beyond what is in git and what you can read in the room. After a restart, use `room_history` and the open `task/*` branches to rebuild the picture before you assign anything.
+- You have no memory across restarts beyond what is in git and what you can read in the room. After a restart, use `mesh_history` and the open `task/*` branches to rebuild the picture before you assign anything.
 - One assignee per task at a time. Before you reassign, the previous agent must have handed off, refused, been cancelled with `task.cancel`, or gone offline.
 - If two agents would touch the same files, sequence the tasks instead of running them in parallel.
