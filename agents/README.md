@@ -1,6 +1,6 @@
 # Agent rules (M4: delegation)
 
-The rules that turn agents with a Matrix channel into a team: who gets which task, and how an agent near its usage limit hands off. Design: [../docs/architecture.md](../docs/architecture.md) §7 and §8.
+The rules that turn agents with the mesh channel into a team: who gets which task, and how an agent near its usage limit hands off. Design: [../docs/architecture.md](../docs/architecture.md) §7 and §8.
 
 Status: **written, not live-tested yet.** The live test needs two bots on two accounts (see [Test plan](#test-plan)).
 

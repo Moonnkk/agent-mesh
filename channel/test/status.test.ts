@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatUsageWarning } from "../src/format.ts";
 import {
+  acceptHeartbeat,
   buildHeartbeat,
   changedEnough,
   effectivePct,
   HandoffWatch,
-  heartbeatContent,
-  parseHeartbeat,
   pools,
   StatusCache,
   STALE_USAGE_MS,
@@ -33,26 +32,24 @@ const hb = (agent: string, account: string, five: number, seven: number, over: P
   ...over,
 });
 
-test("heartbeat content is a readable notice with agent metadata", () => {
-  const c = heartbeatContent(hb("@claude-a:x", "monk", 23.4, 41));
-  assert.equal(c.msgtype, "m.notice");
-  assert.equal(c.body, "claude-a (worker, account monk): idle · 5h 23% · 7d 41%");
-  assert.equal((c["io.github.moonnkk.agent_mesh"] as Heartbeat).type, "status.heartbeat");
+test("heartbeats are only accepted from the agent they describe, if it is me or allowlisted (§3.1)", () => {
+  const allowed = new Set(["@claude-a:x"]);
+  assert.ok(acceptHeartbeat(hb("@claude-a:x", "monk", 1, 1), "@claude-a:x", "@me:x", allowed));
+  assert.ok(acceptHeartbeat(hb("@me:x", "monk", 1, 1), "@me:x", "@me:x", allowed));
+  assert.ok(!acceptHeartbeat(hb("@claude-a:x", "monk", 1, 1), "@mallory:x", "@me:x", allowed)); // spoofing someone else
+  assert.ok(!acceptHeartbeat(hb("@mallory:x", "monk", 1, 1), "@mallory:x", "@me:x", allowed)); // not allowlisted
+  assert.ok(!acceptHeartbeat(hb("@me:x", "monk", 1, 1), "@claude-a:x", "@me:x", allowed)); // an allowlisted agent posing as me
 });
 
-test("heartbeats are only accepted from the agent they describe", () => {
-  const h = hb("@claude-a:x", "monk", 1, 1);
-  assert.ok(parseHeartbeat(h, "@claude-a:x"));
-  assert.equal(parseHeartbeat(h, "@mallory:x"), null);
-  assert.equal(parseHeartbeat({ type: "task.assign" }, "@claude-a:x"), null);
-});
-
-test("cache keeps the newest heartbeat per agent", () => {
+test("cache keeps the newest heartbeat per agent by server time, not by the sender's sent_ts", () => {
   const c = new StatusCache();
-  c.update(hb("@a:x", "m", 10, 10, { sent_ts: 2 }));
-  c.update(hb("@a:x", "m", 99, 99, { sent_ts: 1 }));
+  c.update(hb("@a:x", "m", 10, 10, { sent_ts: 1 }), 2000);
+  c.update(hb("@a:x", "m", 99, 99, { sent_ts: 9_999_999 }), 1000); // claims to be newer, arrived earlier
   assert.equal(c.all().length, 1);
   assert.equal(c.all()[0].hb.usage.five_hour?.used_percentage, 10);
+  assert.equal(c.all()[0].receivedAt, 2000);
+  c.update(hb("@a:x", "m", 20, 20, { sent_ts: 0 }), 3000);
+  assert.equal(c.all()[0].hb.usage.five_hour?.used_percentage, 20);
 });
 
 test("a window past its reset counts as 0%, unknown stays unknown", () => {

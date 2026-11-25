@@ -18,7 +18,8 @@ import botSdk from "@vector-im/matrix-bot-sdk";
 import { ensureBackup } from "./backup.ts";
 import { log, routeSdkLogsToStderr } from "./log.ts";
 import { createClient } from "./matrix.ts";
-import { acquireLock, loadCreds, paths, readJson, writePrivateJson, type Creds } from "./state.ts";
+import { acquireLock, loadCreds, paths, readJson, restrictToCurrentUser, writePrivateJson, type MatrixCreds } from "./state.ts";
+import { isUserId } from "./transport.ts";
 
 const { MatrixAuth } = botSdk;
 
@@ -40,7 +41,7 @@ function ask(question: string, { hidden = false, fallback = "" } = {}): Promise<
 
 const list = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 
-async function login(): Promise<Creds> {
+async function login(): Promise<MatrixCreds> {
   console.log("No bot device on this machine yet. Logging in once to create it.\n");
   const homeserverUrl = await ask("Homeserver [https://matrix.example.org]: ", { fallback: "https://matrix.example.org" });
   const user = await ask("Bot user (e.g. @claude-backend:example.org): ");
@@ -49,7 +50,7 @@ async function login(): Promise<Creds> {
   const deviceName = `agent-mesh (${os.hostname()}, ${process.platform})`;
   const client = await new MatrixAuth(homeserverUrl).passwordLogin(user, password, deviceName);
   const whoami = await client.getWhoAmI();
-  const creds: Creds = { homeserverUrl, userId: whoami.user_id, deviceId: whoami.device_id!, accessToken: client.accessToken };
+  const creds: MatrixCreds = { transport: "matrix", homeserverUrl, userId: whoami.user_id, deviceId: whoami.device_id!, accessToken: client.accessToken };
   writePrivateJson(paths.creds, creds);
   console.log(`Logged in as ${creds.userId}, device ${creds.deviceId}. Saved to ${paths.creds}.\n`);
   return creds;
@@ -65,8 +66,12 @@ async function writeConfig(me: string): Promise<void> {
   const isLead = (await ask("Is this the lead agent? [y/N]: ")).toLowerCase().startsWith("y");
   const account = await ask("Whose Claude account does this agent run on (label, e.g. your name): ");
   if (!workRoom) throw new Error("A work room is required.");
+  // The channel refuses malformed allowlist IDs at start, so catch typos here.
+  const bad = [...humans, ...agents].filter((id) => !isUserId.matrix(id));
+  if (bad.length) throw new Error(`Not a Matrix user ID (@name:server): ${bad.join(", ")}`);
   writePrivateJson(paths.config, {
-    homeserver: loadCreds().homeserverUrl,
+    transport: "matrix",
+    homeserver: (loadCreds("matrix") as MatrixCreds).homeserverUrl,
     work_room: workRoom,
     ...(statusRoom ? { status_room: statusRoom } : {}),
     role,
@@ -86,7 +91,7 @@ async function writeConfig(me: string): Promise<void> {
 
 async function main(): Promise<void> {
   routeSdkLogsToStderr();
-  const creds = fs.existsSync(paths.creds) ? loadCreds() : await login();
+  const creds = fs.existsSync(paths.creds) ? (loadCreds("matrix") as MatrixCreds) : await login();
   const release = acquireLock();
   try {
     const client = createClient(creds);
@@ -98,6 +103,7 @@ async function main(): Promise<void> {
     if (!(await client.crypto.isRecoveryAvailable())) {
       recoveryKey = await client.crypto.createIdentity();
       fs.writeFileSync(paths.recoveryKey, recoveryKey + "\n", { mode: 0o600 });
+      restrictToCurrentUser(paths.recoveryKey);
       console.log(`Created the bot's cross-signing identity. Recovery key written to ${paths.recoveryKey}`);
       console.log("→ Move it into your password manager, then delete that file.\n");
     } else {

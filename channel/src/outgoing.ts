@@ -1,10 +1,11 @@
-// Outgoing messages (architecture §5): threads, mentions, hop counter, rate limit.
-// Pure logic, so it can be unit-tested without Matrix.
+// Outgoing messages (architecture §5, discord.md §3.4): threads, mentions, hop counter, rate limit,
+// input checks. Transport-neutral: each transport renders a SendRequest itself.
+// Pure logic, so it can be unit-tested without a chat server.
 import type { Inbound } from "./filter.ts";
+import { isUserId, USER_ID_SHAPE, type TransportKind } from "./transport.ts";
 
 export const MESSAGE_TYPES = ["chat", "task.create", "task.assign", "task.claim", "task.question", "task.result", "task.handoff", "task.cancel"] as const;
-export const MAX_TEXT = 16_000;
-const USER_ID = /^@[^:\s]+:\S+$/;
+export const MAX_PAYLOAD = 1000; // characters of JSON, on every transport
 
 // What we remember about messages delivered to Claude, so a reply can find its thread, sender and hops.
 export type Remembered = {
@@ -68,49 +69,44 @@ export type SendRequest = {
   payload?: Record<string, unknown>;
 };
 
-const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const localpart = (userId: string) => userId.slice(1).split(":")[0];
+// The payload as JSON, if it is a plain object of at most MAX_PAYLOAD characters; otherwise undefined.
+// Used for sending (validate) and for showing a received payload to Claude.
+export function encodePayload(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return undefined;
+  let json: string;
+  try {
+    json = JSON.stringify(payload);
+  } catch {
+    return undefined;
+  }
+  return json.length <= MAX_PAYLOAD ? json : undefined;
+}
 
-export function validate(args: { text?: unknown; to?: unknown; type?: unknown }): string | null {
+export type SendRules = { kind: TransportKind; maxText: number };
+
+export function validate(args: { text?: unknown; to?: unknown; type?: unknown; payload?: unknown }, rules: SendRules): string | null {
   if (typeof args.text !== "string" || !args.text.trim()) return "text is required";
-  if (args.text.length > MAX_TEXT) return `text is longer than ${MAX_TEXT} characters`;
-  if (args.to !== undefined && (!Array.isArray(args.to) || args.to.some((u) => typeof u !== "string" || !USER_ID.test(u)))) {
-    return "to must be a list of Matrix user IDs like @name:server";
+  if (args.text.length > rules.maxText) {
+    return `text is longer than ${rules.maxText} characters. Shorten it, or put the details on the task branch and send a summary.`;
+  }
+  const valid = isUserId[rules.kind];
+  if (args.to !== undefined && (!Array.isArray(args.to) || args.to.some((u) => typeof u !== "string" || !valid(u)))) {
+    return `to must be a list of ${USER_ID_SHAPE[rules.kind]}`;
   }
   if (args.type !== undefined && !MESSAGE_TYPES.includes(args.type as (typeof MESSAGE_TYPES)[number])) {
     return `type must be one of: ${MESSAGE_TYPES.join(", ")}`;
   }
+  if (args.payload !== undefined) {
+    if (!args.payload || typeof args.payload !== "object" || Array.isArray(args.payload)) return "payload must be a JSON object";
+    if (encodePayload(args.payload) === undefined) {
+      return `payload is longer than ${MAX_PAYLOAD} characters of JSON. Put the details on the task branch instead.`;
+    }
+  }
   return null;
 }
 
-// m.room.message content: readable for humans (pills for mentions), structured for agents (§5).
-export function buildContent(req: SendRequest): Record<string, unknown> {
-  const prefix = req.to.length ? `${req.to.map(localpart).join(", ")}: ` : "";
-  const pills = req.to.map((u) => `<a href="https://matrix.to/#/${encodeURIComponent(u)}">${escapeHtml(localpart(u))}</a>`).join(", ");
-  const content: Record<string, unknown> = {
-    msgtype: "m.text",
-    body: prefix + req.text,
-    format: "org.matrix.custom.html",
-    formatted_body: (pills ? `${pills}: ` : "") + escapeHtml(req.text).replace(/\n/g, "<br>"),
-    "m.mentions": { user_ids: req.to },
-    "io.github.moonnkk.agent_mesh": {
-      v: 1,
-      type: req.type,
-      hops: req.hops,
-      ...(req.taskId ? { task_id: req.taskId } : {}),
-      ...(req.payload ? { payload: req.payload } : {}),
-    },
-  };
-  if (req.taskId) {
-    const specificReply = req.replyTo && req.replyTo !== req.taskId;
-    content["m.relates_to"] = {
-      rel_type: "m.thread",
-      event_id: req.taskId,
-      is_falling_back: !specificReply,
-      "m.in_reply_to": { event_id: specificReply ? req.replyTo : req.taskId },
-    };
-  } else if (req.replyTo) {
-    content["m.relates_to"] = { "m.in_reply_to": { event_id: req.replyTo } };
-  }
-  return content;
+// An agent may only address team members: `to` must be on the allowlists (both transports).
+export function checkRecipients(to: string[], allowed: ReadonlySet<string>): string | null {
+  const strangers = to.filter((u) => !allowed.has(u));
+  return strangers.length ? `to may only name allowlisted humans and agents; not allowlisted: ${strangers.join(", ")}` : null;
 }
