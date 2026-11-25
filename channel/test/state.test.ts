@@ -86,10 +86,12 @@ test("private files are restricted to the current user after every write (§3.5)
     const me = parseWhoamiSid(spawnSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }).stdout);
     assert.match(sddl, /D:P/, `protected DACL:\n${sddl}`);
     const aces = [...sddl.matchAll(/\(([^;()]*);([^;()]*);[^;()]*;[^;()]*;[^;()]*;([^;()]+)\)/g)];
-    assert.ok(aces.some((a) => a[3] === me), `an entry for the current user:\n${sddl}`);
+    // SDDL writes the built-in Administrator account (RID 500, the CI runner's user) as "LA".
+    const isMe = (sid: string) => sid === me || (sid === "LA" && Boolean(me?.endsWith("-500")));
+    assert.ok(aces.some((a) => isMe(a[3])), `an entry for the current user:\n${sddl}`);
     for (const [ace, , flags, sid] of aces) {
       assert.doesNotMatch(flags, /ID/, `not inherited: ${ace}`);
-      assert.ok([me, "SY", "BA", "S-1-5-18", "S-1-5-32-544"].includes(sid), `only the user, SYSTEM, Administrators: ${ace}`);
+      assert.ok(isMe(sid) || ["SY", "BA", "S-1-5-18", "S-1-5-32-544"].includes(sid), `only the user, SYSTEM, Administrators: ${ace}`);
     }
   } else {
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
