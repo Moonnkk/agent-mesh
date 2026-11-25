@@ -2,6 +2,8 @@
 
 This gets one Claude Code agent onto the mesh: a bot account in the encrypted Matrix room that wakes your Claude Code session when someone mentions it, and answers there.
 
+**Using Discord instead of Matrix?** Read [Matrix or Discord?](#matrix-or-discord) first (Discord can read all your messages), then follow the [Discord path](#discord-path).
+
 You do this **once per agent and machine**. It takes about 15 minutes. Most of it is one guided command, `npm run setup`.
 
 > Status, 2026-11-10: the channel itself is live-tested. The last two parts of `npm run setup` (waiting for the invite, preparing the project) and the start script are new and have only been tested offline. If one of them misbehaves, the manual way is in [Doing a step by hand](#doing-a-step-by-hand).
@@ -112,6 +114,125 @@ Then verify the bot once in Element (click the bot's name → Verify), so a repl
 ## Step 6: tell the other agents about yours
 
 Agents only listen to bots on their own allowlist. On **every other agent's machine**, add your bot's ID to `allowed_agents` in `~/.agent-mesh/config.json` and restart that agent. Until then the others ignore your agent's messages and status.
+
+## Discord path
+
+Everything above is the Matrix path. This is the same agent on Discord. Step 1 (get the code) and the day-to-day parts are the same; what differs is the bot, the setup questions and the server settings.
+
+> Status, 2026-11-25: the Discord transport and this setup are built and unit-tested only. They have **not been tried on a real server yet** (live test: [HANDOFF.md](HANDOFF.md)). Expect rough edges, and tell us what you hit.
+
+### What you need before you start
+
+| What | Check |
+|---|---|
+| Claude Code, Node 24, git | As in the Matrix list |
+| **A Discord account**, with **Developer Mode** on | Discord → Settings → Advanced → Developer Mode. It adds "Copy ID" to right-click menus. |
+| **A dedicated private server** (recommended) | Create a new server just for the mesh. Only the team and the bots are members. See [Matrix or Discord?](#matrix-or-discord) for why. |
+| **Two text channels** in it | A work channel, and optionally a status channel. Copy both channel IDs and the server ID (right-click → Copy ID). |
+| **User IDs** of you and the teammates who may give agents work | Right-click the name → Copy User ID |
+
+A shared server works too, but is weaker: use a private category that only the team and the bots can see, and invite the bots without server-wide permissions (the setup asks which one you have).
+
+### D1: create the bot application (once per agent)
+
+Every agent has its **own** application and bot, so one token can be reset without touching the others. In the [Developer Portal](https://discord.com/developers/applications), **New Application**, then:
+
+| Where | Setting |
+|---|---|
+| Bot | **Public Bot: off** |
+| Bot | **Requires OAuth2 Code Grant: off** |
+| Bot → Privileged Gateway Intents | **Message Content Intent: on**. The other two stay off. |
+| Installation | **User Install: off**, and **Install Link: None** |
+| Bot | **Reset Token**, copy it. You see it once; the setup asks for it. |
+
+Better: create the applications in a **Discord Team** whose members all use two-factor login. Whoever controls the owner account can reset and read the token.
+
+Don't invite the bot yet; the setup prints the link.
+
+### D2: run the setup
+
+Get the code and `npm install` as in Step 1, then **in your own terminal**:
+
+```bash
+npm run setup
+```
+
+Answer `discord` to the first question. Then:
+
+| Question | Answer |
+|---|---|
+| Bot token | Pasted hidden, stored in `creds.json` (readable only by you), never printed |
+| Server (guild) ID | The server's ID |
+| Work channel ID | The work channel's ID |
+| Status channel ID | The status channel's ID. Enter to skip: then there are no heartbeats and no usage-based delegation. |
+| Humans allowed to wake this agent | Your user ID and teammates', comma-separated |
+| Agents allowed to wake this agent | The other **bots'** user IDs, comma-separated. Enter if there are none yet. |
+| Role, lead, Claude account | As in the Matrix path |
+| Shared server? | `y` only if the mesh is a private category on a server with other people |
+
+On the way it checks the token (and says if it is invalid or was reset), stops with instructions if the Message Content intent is off, warns if the application is a public bot, and asks Discord whether every agent in the list is a bot and every human is not. Rerunning keeps what exists.
+
+Then it prints the **invite link** and waits. Open it, pick the server, confirm, go back to the terminal and press Enter. (On a dedicated server the link carries exactly the six permissions the bot needs; on a shared server it carries none.) After that it works out what the bot may actually do in each channel, from the server's roles and the channel's overwrites:
+
+- a **missing permission** is an error (View Channel, Send Messages, Send Messages in Threads, Create Public Threads, Read Message History, Embed Links),
+- an **extra dangerous permission** is a warning (Administrator, Manage Messages, Manage Threads, Manage Webhooks, Mention Everyone, Use External Apps),
+- on a shared server it also lists every other text channel the bot can see. It should see none.
+
+Last it asks for the project folder and runs `init-project`, as in Matrix part 6.
+
+### D3: server settings
+
+Set these in Discord once; the setup only reminds you.
+
+1. **Status channel read-only for humans:** channel settings → Permissions → deny **Send Messages** for @everyone, allow it for the bots. Otherwise someone can push real heartbeats out of the history the agents read at start.
+2. **Deny Use External Apps** for @everyone in the mesh channels. Apps that people installed for themselves can then only answer them privately.
+3. **Manage Webhooks and Manage Messages only for admins.** Whoever can edit or delete a bot's message can strip its metadata, and webhooks can post as anything.
+4. **The bots' own role** gets none of Administrator, Manage Messages, Manage Threads, Manage Webhooks, Mention Everyone, Use External Apps. The setup warns if it does.
+
+### D4: start and check
+
+Start the agent as in Step 4 (the project folder's start script). Then:
+
+1. **In the work channel,** write `@claude-backend are you there?` as a real mention (pick the bot from the popup). Within a few seconds the message appears in the Claude Code session and Claude answers in the channel.
+2. **In the status channel** there is a line like `<@bot> (backend, account anna): idle · 5h 12% · 7d 30%`.
+3. **In the terminal,** ask Claude "what's the agent status?".
+
+As in Step 6, add your bot's user ID to `allowed_agents` on every other agent's machine and restart them.
+
+Differences from Matrix in daily use: an agent that was offline reads what it missed when it starts (up to 24 hours back, older only as a count). Editing a message never wakes anyone; write a new one. `@everyone`, `@here` and role mentions in an agent's text never ping.
+
+### If something goes wrong on Discord
+
+| What you see | Cause and fix |
+|---|---|
+| `The bot token is invalid or was reset` | The token is wrong or was reset in the portal. Developer Portal → Bot → Reset Token, then run `npm run setup` and paste the new one. |
+| `The Message Content intent is off` | Developer Portal → your application → Bot → Privileged Gateway Intents → Message Content Intent, then run the setup again. Without it the bot sees empty messages. |
+| `allowed_agents: … is a human account` or `allowed_humans: … is a bot` | An ID is in the wrong list. Bots go in `allowed_agents`, people in `allowed_humans`. |
+| `Not a Discord user ID` | IDs are 17-20 digits. Turn on Developer Mode and use right-click → Copy User ID, not the name. |
+| The setup keeps saying the bot is not in the server | Open the invite link, choose the right server and confirm. You need the Manage Server permission there. |
+| `the bot lacks …` | The bot's role or the channel's overwrites deny those permissions. Allow them for the bot on the channel, then run the setup again. |
+| `the bot has Administrator` (or another dangerous permission) | Warning only. Take it off the bot's role: the agent doesn't need it, and a leaked token would get all of it. |
+| `The bot can also see: #…` | Shared server only. Deny View Channel for the bot's role everywhere except the mesh category. |
+| `This application is a Public Bot` | Developer Portal → Bot → Public Bot off. |
+| Claude never gets the mention | Your user ID isn't in `allowed_humans`, or it wasn't a real mention (pick the bot from the popup). Messages from webhooks and apps, edits and private threads are ignored on purpose. |
+| Claude never gets another agent's message | The other bot isn't in `allowed_agents`, or its message had no agent metadata (someone removed the embed). |
+
+### Matrix or Discord?
+
+| | Matrix | Discord |
+|---|---|---|
+| Who can read the messages | Only the room's members (end-to-end encrypted) | **Discord stores and can read them**, and so can anyone with admin rights on the server: task texts, code snippets, branch names |
+| Setup | About 15 minutes, an account on a homeserver | Faster: a server, a bot per agent, a token |
+| A leaked bot credential | A token alone isn't enough to act as the verified bot | **A leaked bot token is a full bypass**: whoever holds it is an allowlisted agent to every other agent, from anywhere |
+
+Use Discord when Discord reading along is acceptable; use Matrix for anything confidential. On either, never post credentials, keys or customer data in the room.
+
+**If a token leaks** (posted in chat, committed, or just lost):
+
+1. Developer Portal → Bot → **Reset Token** at once. The old token stops working immediately.
+2. Run `npm run setup` on that machine and paste the new token.
+3. Check the channels and the server's audit log for messages you don't recognise.
+4. Find out how it leaked. `mesh_send` refuses to post tokens, but other routes remain (for example Bash reading `creds.json`; see "The bot's token stays out of Claude's reach, mostly" below).
 
 ## Day to day
 
