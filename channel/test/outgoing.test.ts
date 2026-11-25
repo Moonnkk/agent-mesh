@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Inbound } from "../src/filter.ts";
-import { buildContent, Conversation, nextHops, RateLimiter, validate } from "../src/outgoing.ts";
+import { checkRecipients, Conversation, encodePayload, MAX_PAYLOAD, nextHops, RateLimiter, validate, type SendRules } from "../src/outgoing.ts";
+import { isUserId } from "../src/transport.ts";
 
 const inbound = (over: Partial<Inbound> = {}): Inbound => ({
   roomId: "!work",
@@ -13,6 +14,9 @@ const inbound = (over: Partial<Inbound> = {}): Inbound => ({
   mentions: [],
   ...over,
 });
+
+const matrix: SendRules = { kind: "matrix", maxText: 16_000 };
+const discord: SendRules = { kind: "discord", maxText: 1900 };
 
 test("hop counter: 1 after a human or nothing, +1 after an agent", () => {
   const c = new Conversation();
@@ -43,28 +47,41 @@ test("rate limiter allows max per window", () => {
 });
 
 test("validate rejects bad input", () => {
-  assert.equal(validate({ text: "" }), "text is required");
-  assert.match(validate({ text: "x".repeat(16_001) }) ?? "", /longer/);
-  assert.match(validate({ text: "hi", to: ["monk"] }) ?? "", /user IDs/);
-  assert.match(validate({ text: "hi", type: "rm -rf" }) ?? "", /type must be/);
-  assert.equal(validate({ text: "hi", to: ["@monk:example.org"], type: "task.result" }), null);
+  assert.equal(validate({ text: "" }, matrix), "text is required");
+  assert.match(validate({ text: "x".repeat(16_001) }, matrix) ?? "", /longer than 16000/);
+  assert.match(validate({ text: "hi", to: ["monk"] }, matrix) ?? "", /Matrix user IDs like @name:server/);
+  assert.match(validate({ text: "hi", type: "rm -rf" }, matrix) ?? "", /type must be/);
+  assert.equal(validate({ text: "hi", to: ["@monk:example.org"], type: "task.result" }, matrix), null);
 });
 
-test("buildContent: mention pills, escaped HTML, agent metadata", () => {
-  const c = buildContent({ text: "done <b>now</b>\nbranch x", to: ["@monk:example.org"], type: "task.result", hops: 2, payload: { branch: "x" } });
-  assert.equal(c.body, "monk: done <b>now</b>\nbranch x");
-  assert.equal(c.formatted_body, '<a href="https://matrix.to/#/%40monk%3Aexample.org">monk</a>: done &lt;b&gt;now&lt;/b&gt;<br>branch x');
-  assert.deepEqual(c["m.mentions"], { user_ids: ["@monk:example.org"] });
-  assert.deepEqual(c["io.github.moonnkk.agent_mesh"], { v: 1, type: "task.result", hops: 2, payload: { branch: "x" } });
-  assert.equal(c["m.relates_to"], undefined);
+test("validate uses the transport's user IDs and text limit", () => {
+  assert.match(validate({ text: "x".repeat(1901) }, discord) ?? "", /longer than 1900 characters\. Shorten it/);
+  assert.equal(validate({ text: "x".repeat(1900) }, discord), null);
+  assert.equal(validate({ text: "hi", to: ["123456789012345678"] }, discord), null);
+  assert.match(validate({ text: "hi", to: ["@monk:example.org"] }, discord) ?? "", /Discord user IDs/);
+  assert.match(validate({ text: "hi", to: ["123456789012345678"] }, matrix) ?? "", /Matrix user IDs/);
+  assert.ok(isUserId.discord("12345678901234567") && !isUserId.discord("1234567890123456") && !isUserId.discord("123456789012345678901"));
+  assert.ok(isUserId.matrix("@a:b") && !isUserId.matrix("a:b") && !isUserId.matrix("@a b:c"));
 });
 
-test("buildContent: threads and replies", () => {
-  const inThread = buildContent({ text: "ok", to: [], type: "chat", hops: 1, taskId: "$root", replyTo: "$msg" });
-  assert.deepEqual(inThread["m.relates_to"], { rel_type: "m.thread", event_id: "$root", is_falling_back: false, "m.in_reply_to": { event_id: "$msg" } });
-  const threadOnly = buildContent({ text: "ok", to: [], type: "chat", hops: 1, taskId: "$root" });
-  assert.deepEqual(threadOnly["m.relates_to"], { rel_type: "m.thread", event_id: "$root", is_falling_back: true, "m.in_reply_to": { event_id: "$root" } });
-  const plainReply = buildContent({ text: "ok", to: [], type: "chat", hops: 1, replyTo: "$msg" });
-  assert.deepEqual(plainReply["m.relates_to"], { "m.in_reply_to": { event_id: "$msg" } });
-  assert.equal((plainReply["io.github.moonnkk.agent_mesh"] as any).task_id, undefined);
+test("payload: a JSON object of at most 1000 characters, on both transports", () => {
+  const fits = { notes: "x".repeat(MAX_PAYLOAD - 12) }; // {"notes":"…"} is 12 characters of JSON around it
+  assert.equal(JSON.stringify(fits).length, MAX_PAYLOAD);
+  for (const rules of [matrix, discord]) {
+    assert.equal(validate({ text: "hi", payload: fits }, rules), null);
+    assert.match(validate({ text: "hi", payload: { notes: "x".repeat(MAX_PAYLOAD) } }, rules) ?? "", /payload is longer than 1000/);
+    assert.match(validate({ text: "hi", payload: ["a"] }, rules) ?? "", /payload must be a JSON object/);
+    assert.match(validate({ text: "hi", payload: "branch" }, rules) ?? "", /payload must be a JSON object/);
+  }
+  assert.equal(encodePayload({ branch: "x" }), '{"branch":"x"}');
+  assert.equal(encodePayload(undefined), undefined);
+  assert.equal(encodePayload([1]), undefined);
+  assert.equal(encodePayload({ big: "x".repeat(MAX_PAYLOAD) }), undefined);
+});
+
+test("to must be on the allowlists", () => {
+  const allowed = new Set(["@monk:example.org", "@claude-lead:example.org"]);
+  assert.equal(checkRecipients([], allowed), null);
+  assert.equal(checkRecipients(["@monk:example.org", "@claude-lead:example.org"], allowed), null);
+  assert.equal(checkRecipients(["@monk:example.org", "@ceo:corp.com"], allowed), "to may only name allowlisted humans and agents; not allowlisted: @ceo:corp.com");
 });

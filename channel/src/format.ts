@@ -1,6 +1,7 @@
 // Turns a batch of inbound messages into one `notifications/claude/channel` payload.
 // meta keys must be identifiers (letters, digits, underscore); values are strings.
 import type { Inbound } from "./filter.ts";
+import { encodePayload } from "./outgoing.ts";
 import type { UsageWindow } from "./status.ts";
 
 export type ChannelPayload = { content: string; meta: Record<string, string> };
@@ -18,6 +19,9 @@ export function formatBatch(batch: Inbound[], opts: { backlog?: boolean } = {}):
   };
   const taskId = last.agent?.task_id ?? last.threadRoot;
   if (taskId) meta.task_id = taskId;
+  // Structured data from the sending agent, kept apart from the text so it can't be confused with it (§3.4).
+  const payload = encodePayload(last.agent?.payload);
+  if (payload) meta.payload = payload;
   if (opts.backlog) meta.backlog = "true";
   return { content: lines.join("\n\n"), meta };
 }
