@@ -1,7 +1,7 @@
 // Discord codec (docs/discord.md §5.2-§5.5, §5.7, §6.2): pure functions that turn Discord messages
 // into the channel's neutral Inbound and render outgoing messages. No I/O, no discord.js.
 import type { AgentMeta, Inbound } from "./filter.ts";
-import { MESSAGE_TYPES } from "./outgoing.ts";
+import { MAX_PAYLOAD, MESSAGE_TYPES } from "./outgoing.ts";
 import type { SendRequest } from "./outgoing.ts";
 import type { Heartbeat } from "./status.ts";
 
@@ -13,7 +13,7 @@ export const ReferenceType = { Default: 0, Forward: 1 } as const;
 
 export const META_PREFIX = "agent-mesh/1";
 export const HEARTBEAT_TYPE = "status.heartbeat";
-export const MAX_PAYLOAD_JSON = 1000;
+export const MAX_PAYLOAD_JSON = MAX_PAYLOAD; // one limit for every transport (outgoing.ts)
 export const DISCORD_MAX_CONTENT = 2000;
 export const DEFAULT_MAX_TEXT = 1900;
 
