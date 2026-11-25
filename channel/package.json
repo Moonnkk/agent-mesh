@@ -1,8 +1,8 @@
 {
   "name": "matrix-channel",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
-  "description": "Claude Code channel that connects an agent to end-to-end encrypted Matrix rooms (agent-mesh)",
+  "description": "Claude Code channel that connects an agent to its team's chat: end-to-end encrypted Matrix rooms or a Discord server (agent-mesh)",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -18,7 +18,8 @@
   "dependencies": {
     "@matrix-org/matrix-sdk-crypto-nodejs": "0.6.6",
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@vector-im/matrix-bot-sdk": "0.10.1-element.0"
+    "@vector-im/matrix-bot-sdk": "0.10.1-element.0",
+    "discord.js": "14.28.1"
   },
   "allowScripts": {
     "@matrix-org/matrix-sdk-crypto-nodejs@0.6.6": true
