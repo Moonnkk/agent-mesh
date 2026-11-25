@@ -92,16 +92,19 @@ export function parseWhoamiSid(output: string): string | undefined {
 // Only the current user may read or write the file (discord.md §3.5, review F13). `mode: 0o600`
 // only applies when a file is created, and does nothing on Windows, so this runs after every write.
 // Failing to restrict only warns: the file is still written.
+// Windows tools by full path: a bare "whoami" can be Git's Unix whoami (no /user), and PATH can be hijacked.
+export const windowsTool = (exe: string) => path.join(process.env.SystemRoot || "C:\\Windows", "System32", exe);
+
 export function restrictToCurrentUser(file: string, platform: string = process.platform): boolean {
   try {
     if (platform !== "win32") {
       fs.chmodSync(file, 0o600);
       return true;
     }
-    const who = spawnSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true });
+    const who = spawnSync(windowsTool("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true });
     const sid = parseWhoamiSid(who.stdout ?? "");
     if (!sid) throw new Error(`whoami gave no SID${who.error ? ` (${who.error.message})` : ""}`);
-    const r = spawnSync("icacls", [file, "/inheritance:r", "/grant:r", `*${sid}:F`], { encoding: "utf8", windowsHide: true });
+    const r = spawnSync(windowsTool("icacls.exe"), [file, "/inheritance:r", "/grant:r", `*${sid}:F`], { encoding: "utf8", windowsHide: true });
     if (r.status !== 0) throw new Error((r.stderr || r.stdout || r.error?.message || `icacls exited with ${r.status}`).trim());
     return true;
   } catch (e: any) {

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { acquireLock, checkCreds, credsSecret, parseConfig, parseWhoamiSid, restrictToCurrentUser, writePrivateJson } from "../src/state.ts";
+import { acquireLock, checkCreds, credsSecret, parseConfig, parseWhoamiSid, restrictToCurrentUser, windowsTool, writePrivateJson } from "../src/state.ts";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "am-state-"));
 
@@ -81,9 +81,9 @@ test("private files are restricted to the current user after every write (§3.5)
     // besides this user, SYSTEM and Administrators. The last two can appear as explicit entries when the process
     // runs elevated (the token's default ACL, e.g. on CI runners); like OpenSSH for private keys, that's accepted.
     const saved = path.join(tmp(), "acl.txt");
-    assert.equal(spawnSync("icacls", [file, "/save", saved], { encoding: "utf8" }).status, 0);
+    assert.equal(spawnSync(windowsTool("icacls.exe"), [file, "/save", saved], { encoding: "utf8" }).status, 0);
     const sddl = fs.readFileSync(saved, "utf16le");
-    const me = parseWhoamiSid(spawnSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }).stdout);
+    const me = parseWhoamiSid(spawnSync(windowsTool("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }).stdout);
     assert.match(sddl, /D:P/, `protected DACL:\n${sddl}`);
     const aces = [...sddl.matchAll(/\(([^;()]*);([^;()]*);[^;()]*;[^;()]*;[^;()]*;([^;()]+)\)/g)];
     // SDDL writes the built-in Administrator account (RID 500, the CI runner's user) as "LA".
