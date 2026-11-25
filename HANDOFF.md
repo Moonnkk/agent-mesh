@@ -4,6 +4,8 @@ Last updated: 2026-11-10 (fresh clone in `C:\Users\brenn\Documents\agent-mesh`, 
 
 **Picking this up on the PC? Go to [Start here on the PC](#start-here-on-the-pc-live-test-of-m3-m4-and-m5-with-one-bot).**
 
+**D1 done (2026-11-25, branch `d1-transport-interface`, channel 0.6.0, unit-tested only).** The channel now talks to a transport interface ([channel/src/transport.ts](channel/src/transport.ts)); Matrix is the first implementation, Discord comes in D3 ([docs/discord.md](docs/discord.md)). Names changed: MCP server `mesh`, tools `mesh_send`, `mesh_history`, `agent_status`, start flag `server:mesh`, `<channel source="mesh">`. Stricter rules for Matrix too: agent messages without metadata don't wake anyone, `mesh_send` only addresses allowlisted users and refuses tokens and payloads over 1 000 characters, heartbeats are ordered by server time, malformed allowlist IDs are fatal, the lock is `channel.lock` (plus the old `crypto.lock` for one release), `init-project` adds deny rules for the bot state folder, `creds.json` is restricted to the current user. **For the live test below:** rerun `init-project` for the test project (it migrates the old `matrix` entries), then start with the regenerated start script; everything below uses the new names.
+
 ## TL;DR
 
 The Matrix channel for Claude Code works **two ways, live** ([channel/](channel/README.md), v0.5.0 on `m5-hardening`; the live tests were on v0.3.0). A mention in the encrypted Element room wakes a Claude Code session, and Claude answers in the room with `matrix_send`.
@@ -34,6 +36,7 @@ Background:
 | M2 channel (two-way) | ✅ Done 2026-10-29. `matrix_send` (default reply to the last delivered message: mention, thread, hops) and `room_history`, rate limit 10/min. 22 tests ✅. Live in Claude Code: a mention from Element was answered in Element ("Paris."), as a reply with mention and hops 1. Threads and `room_history` are unit-tested, not yet tried live |
 | M3 status and usage | 🟡 Built 2026-10-29, **live test pending**. `statusline.ts` → `usage.json`, `hook-state.ts` → `state.json`, heartbeat publisher (start / on change / every 5 min / offline on exit), status room cache (only accepts heartbeats from the agent itself and `allowed_agents`), `agent_status` tool with account pools and §7.2 rules. 34 tests ✅, typecheck ✅. Test project `sandbox/m1-test/.claude/settings.json` already has the statusline, hooks and permission |
 | M4 delegation | 🟡 Built 2026-11-10 on branch `m4-delegation`, **live test pending** (needs two bots on two accounts). [agents/agent.md](agents/agent.md) (task flow, handoff rule §7.3), [agents/lead.md](agents/lead.md) (scheduling rule §7.2, reassigning, review), templates, test plan in [agents/README.md](agents/README.md). Channel v0.4.0: `usage_warning` event once per 5-hour window at `handoff_at_pct` (default 90), lead wakes for `task.handoff`. 37 tests ✅, typecheck ✅ |
+| D1 transport interface | 🟡 Built 2026-11-25 on branch `d1-transport-interface`, unit-tested only, **live test pending** (with the M3–M5 test below). Channel v0.6.0: [docs/discord.md](docs/discord.md) §3 complete: `transport.ts`, Matrix behind the interface (`matrix.ts` + `matrix-codec.ts`), renames to `mesh` with `init-project` migration, fail-closed hop rule, `to` allowlist, payload cap and meta attribute, token refusal, heartbeat sender check and server-time ordering, config/creds transport checks, `channel.lock`, deny rules, `icacls`/`chmod 600`. 73 tests ✅, typecheck ✅ |
 | M5 hardening | 🟡 Started 2026-11-10 on branch `m5-hardening`, unit-tested only. Channel v0.5.0: `npm run init-project -- <folder>` writes `.mcp.json`, `.claude/settings.local.json` and `CLAUDE.local.md` for an agent's project (merges, safe to rerun); undecryptable messages are reported once to the status room after a minute (§4.8); CI on Linux and Windows ([.github/workflows/ci.yml](.github/workflows/ci.yml)); `setup` waits for the invite and runs `init-project`, which also writes a start script; user guide in [SETUP.md](SETUP.md). 48 tests ✅. Already there from M1–M2: backlog summary, send rate limit. Still open: human-only permission relay (if we want it, open question 3), reconnect/backoff review, trust check for sender devices (§9, needs a live bot to see what the SDK reports), 24 h run |
 
 ## Decisions made so far
@@ -63,8 +66,10 @@ git fetch origin
 git switch m5-hardening
 cd channel
 npm install
-npm test          # expect 48 passing
+npm test          # expect 48 passing (73 on main after D1)
 ```
+
+After D1 (channel 0.6.0) is merged, use `main` instead, and for an existing test project run `npm run init-project -- ..\sandbox\m5-test --home "$HOME\.agent-mesh-spike-2"` again before step C: it replaces the `matrix` server and permissions with `mesh` and rewrites `start-agent.cmd`. Note any migration warnings it prints.
 
 Make sure no Claude Code session with the bot is still running (`/exit`): it holds the bot's key store.
 
@@ -80,9 +85,9 @@ Make sure no Claude Code session with the bot is still running (`/exit`): it hol
 
 **C. Start and check the agent (M3, M5).** In `sandbox/m5-test`, run `.\start-agent.cmd`.
 
-1. Claude Code should ask to confirm the development channel, the `matrix` server and the imported rule files (`agents/agent.md`). Note if any of the three doesn't appear.
+1. Claude Code should ask to confirm the development channel, the `mesh` server (before D1: `matrix`) and the imported rule files (`agents/agent.md`). Note if any of the three doesn't appear.
 2. Send Claude "hi". The statusline should show model, context, 5h and 7d.
-3. Mention the bot in the work room from Element. Claude should get it and answer with `matrix_send` **without a permission prompt**.
+3. Mention the bot in the work room from Element. Claude should get it and answer with `mesh_send` (before D1: `matrix_send`) **without a permission prompt**. After D1 also check: Claude can't read the bot state folder (ask it to read `creds.json`: the Read tool must be denied), and `.claude/settings.local.json` has the two deny rules.
 4. The status room should show a heartbeat like `claude-test2 (<role>, account monk): idle · 5h …% · 7d …%`.
 5. Ask Claude "what's the agent status?". `agent_status` should show `claude-test2` with real usage and the pool for account `monk`, again without a prompt.
 6. Ask Claude what its rules say about handing off a task. It should answer from `agents/agent.md`, which shows the `CLAUDE.local.md` import works.
@@ -102,7 +107,7 @@ Make sure no Claude Code session with the bot is still running (`/exit`): it hol
 1. **Live test on the PC**: the section above.
 2. **Move the recovery keys** from `C:\Users\brenn\.agent-mesh-spike\RECOVERY_KEY.txt` (old bot, can be discarded) and `C:\Users\brenn\.agent-mesh-spike-2\RECOVERY_KEY.txt` (claude-test2) into the password manager, then delete the files.
 3. In Element: check that `claude-test2`'s session shows as cross-signed (no red icon), then verify the bot once.
-4. Optional live checks for M2: a reply inside an Element thread, `room_history`, and two bots talking to each other (hop limit).
+4. Optional live checks for M2: a reply inside an Element thread, `mesh_history`, and two bots talking to each other (hop limit).
 5. **Linux run** on Fedora or Ubuntu with a **new bot per machine**, following [spikes/e2ee/README.md](spikes/e2ee/README.md), **identity first, then invite**. Fill in the results table.
 6. **Live-test M4** with two bots on two accounts, following the test plan in [agents/README.md](agents/README.md). This needs a second bot (e.g. on the laptop or a friend's machine), both rooms, and a test repository both can push to. Tune the rule texts in `agents/` from what the agents actually do.
 7. Optional: test **rebuilding a bot** (new login → `SPIKE_RECOVERY_KEY=… npm run spike`), and run the spike on the laptop with its own bot (e.g. `@claude-laptop`).

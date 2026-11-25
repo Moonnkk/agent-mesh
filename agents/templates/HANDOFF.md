@@ -1,6 +1,6 @@
 # Handoff: <task title>
 
-- **From:** `<your Matrix ID>`, <date and time, UTC>
+- **From:** `<your user ID>`, <date and time, UTC>
 - **Reason:** <usage limit / told to stop / blocked>
 - **Branch and commit:** `task/<slug>` at `<sha>`
 
