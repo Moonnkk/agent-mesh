@@ -33,7 +33,8 @@ export type FilterContext = {
   maxHops: number;
 };
 
-export type Decision = { wake: boolean; reason: string };
+// `notable`: a drop that hints at a broken or tampered sender, logged even without AGENT_MESH_DEBUG.
+export type Decision = { wake: boolean; reason: string; notable?: boolean };
 
 const validHops = (h: unknown): h is number => typeof h === "number" && Number.isInteger(h) && h >= 0;
 
@@ -53,7 +54,7 @@ export function decide(ev: Inbound, ctx: FilterContext): Decision {
   // Fails closed (review F1): an agent message without a hop counter must not reset it to 0.
   if (!isHuman) {
     const hops = ev.agent?.hops;
-    if (!validHops(hops)) return { wake: false, reason: "agent message without agent metadata (no valid hops)" };
+    if (!validHops(hops)) return { wake: false, reason: "agent message without agent metadata (no valid hops)", notable: true };
     if (hops >= ctx.maxHops) return { wake: false, reason: "hop limit reached" };
   }
 
