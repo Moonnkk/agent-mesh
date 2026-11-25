@@ -37,6 +37,9 @@ Background:
 | M3 status and usage | 🟡 Built 2026-10-29, **live test pending**. `statusline.ts` → `usage.json`, `hook-state.ts` → `state.json`, heartbeat publisher (start / on change / every 5 min / offline on exit), status room cache (only accepts heartbeats from the agent itself and `allowed_agents`), `agent_status` tool with account pools and §7.2 rules. 34 tests ✅, typecheck ✅. Test project `sandbox/m1-test/.claude/settings.json` already has the statusline, hooks and permission |
 | M4 delegation | 🟡 Built 2026-11-10 on branch `m4-delegation`, **live test pending** (needs two bots on two accounts). [agents/agent.md](agents/agent.md) (task flow, handoff rule §7.3), [agents/lead.md](agents/lead.md) (scheduling rule §7.2, reassigning, review), templates, test plan in [agents/README.md](agents/README.md). Channel v0.4.0: `usage_warning` event once per 5-hour window at `handoff_at_pct` (default 90), lead wakes for `task.handoff`. 37 tests ✅, typecheck ✅ |
 | D1 transport interface | 🟡 Built 2026-11-25 on branch `d1-transport-interface`, unit-tested only, **live test pending** (with the M3–M5 test below). Channel v0.6.0: [docs/discord.md](docs/discord.md) §3 complete: `transport.ts`, Matrix behind the interface (`matrix.ts` + `matrix-codec.ts`), renames to `mesh` with `init-project` migration, fail-closed hop rule, `to` allowlist, payload cap and meta attribute, token refusal, heartbeat sender check and server-time ordering, config/creds transport checks, `channel.lock`, deny rules, `icacls`/`chmod 600`. 120 tests ✅ (with the D2 codec tests), typecheck ✅ |
+| D2 Discord codec | ✅ Merged. Pure functions in [channel/src/discord-codec.ts](channel/src/discord-codec.ts) (receive rules, metadata embed, `renderDiscord`, heartbeat embed, permission and invite helpers), unit-tested |
+| D3 Discord transport | 🟡 In a separate PR (`discord.ts`, `index.ts`, discord.js). Not part of this branch; **live test pending** |
+| D4 Discord setup and docs | 🟡 Built 2026-11-25 on branch `d4-discord-setup`, unit-tested only, **live test pending**. `npm run setup` asks `matrix` or `discord` (or reads `config.json`); the Discord path ([setup-discord.ts](channel/src/setup-discord.ts), pure logic and REST client in [discord-rest.ts](channel/src/discord-rest.ts), no discord.js) checks the token, the Message Content intent and the allowlists (bot or human), prints the invite link, and computes the bot's effective permissions per channel. [SETUP.md](SETUP.md) has the Discord path. 136 tests ✅ (16 new), typecheck ✅ |
 | M5 hardening | 🟡 Started 2026-11-10 on branch `m5-hardening`, unit-tested only. Channel v0.5.0: `npm run init-project -- <folder>` writes `.mcp.json`, `.claude/settings.local.json` and `CLAUDE.local.md` for an agent's project (merges, safe to rerun); undecryptable messages are reported once to the status room after a minute (§4.8); CI on Linux and Windows ([.github/workflows/ci.yml](.github/workflows/ci.yml)); `setup` waits for the invite and runs `init-project`, which also writes a start script; user guide in [SETUP.md](SETUP.md). 48 tests ✅. Already there from M1–M2: backlog summary, send rate limit. Still open: human-only permission relay (if we want it, open question 3), reconnect/backoff review, trust check for sender devices (§9, needs a live bot to see what the SDK reports), 24 h run |
 
 ## Decisions made so far
@@ -101,6 +104,21 @@ Make sure no Claude Code session with the bot is still running (`/exit`): it hol
 - Fix what broke on `m5-hardening`, push, and note the results in this file (status table and TL;DR).
 - If it all works: merge pull request 1 into `main`, retarget pull request 2 to `main`, merge it.
 - Not testable with one bot: the delegation rules themselves (step 6 below) and the undecryptable report. If a "can't decrypt a message" notice ever shows up in the status room, that is the report working; note it here.
+
+## Discord live test
+
+Needs D3 (the transport, separate PR) and this branch merged. Nothing on Discord has run against the real API yet: `setup-discord.ts` and the permission calculation are unit-tested with a fake `fetch` only. Use a throwaway server and throwaway bots, never real credentials or a shared team server.
+
+1. **Server:** create a new private server with a work channel and a status channel (status: deny Send Messages for @everyone). Developer Mode on, copy the IDs.
+2. **Two bots:** two applications in the Developer Portal with the settings in [SETUP.md](SETUP.md#d1-create-the-bot-application-once-per-agent) (Public Bot off, Code Grant off, User Install off, Install Link None, Message Content on). Give each its own state folder: `AGENT_MESH_HOME=<folder> npm run setup`, answer `discord`.
+3. **Setup behaviour to watch:** a wrong token says "invalid or was reset"; with Message Content off it stops and says where to switch it on; a bot ID in `allowed_humans` is refused; the invite link works; the permission check agrees with what Discord really lets the bot do (try removing Embed Links on the channel and rerun: it must name it; give the bot Manage Messages: it must warn). Note anything the calculation gets wrong.
+4. **Start both agents** (`init-project`, start script) and run the checks from [SETUP.md](SETUP.md#d4-start-and-check): mention, status line, `agent_status`. Add each bot to the other's `allowed_agents`.
+5. **Catch-up:** stop one agent (`/exit`), post a mention for it in the work channel and one in a task thread, restart it. Both messages must arrive after the start, oldest first, without a replay of older ones.
+6. **Must not wake anyone:** a message from a user who is not on `allowed_humans`; a webhook message (channel settings → Integrations → Webhooks, post one mentioning the bot); an edit of an old message; a message in a private thread.
+7. **No pings:** have an agent send text containing `@everyone`, `@here` and a role mention. Nobody may be pinged, and only the `to` users get a ping.
+8. **Token check:** reset one token in the portal. The agent must stop with a clear error, and `npm run setup` with the new token must fix it.
+
+Write the results into the status table above.
 
 ## Next steps (in order)
 

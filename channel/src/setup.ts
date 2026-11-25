@@ -7,39 +7,21 @@
 // 5. Asks you to invite the bot ONLY NOW, after its identity exists (spike finding 2), waits, and joins the rooms.
 // 6. Prepares the project the agent works in (runs init-project).
 //
+// With "discord" the work is done by setup-discord.ts.
+//
 // Safe to run again: existing device, identity, backup and config are kept.
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
-import path from "node:path";
-import readline from "node:readline";
-import { fileURLToPath } from "node:url";
 import botSdk from "@vector-im/matrix-bot-sdk";
 import { ensureBackup } from "./backup.ts";
 import { log, routeSdkLogsToStderr } from "./log.ts";
 import { createClient } from "./matrix.ts";
+import { ask, homeFlag, list, prepareProject } from "./prompt.ts";
+import { setupDiscord } from "./setup-discord.ts";
 import { acquireLock, loadCreds, paths, readJson, restrictToCurrentUser, writePrivateJson, type MatrixCreds } from "./state.ts";
-import { isUserId } from "./transport.ts";
+import { isTransportKind, isUserId } from "./transport.ts";
 
 const { MatrixAuth } = botSdk;
-
-function ask(question: string, { hidden = false, fallback = "" } = {}): Promise<string> {
-  return new Promise((resolve) => {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-    if (hidden) {
-      (rl as any)._writeToOutput = (s: string) => {
-        if (s.startsWith(question)) (rl as any).output.write(question);
-      };
-    }
-    rl.question(question, (answer) => {
-      rl.close();
-      if (hidden) process.stdout.write("\n");
-      resolve(answer.trim() || fallback);
-    });
-  });
-}
-
-const list = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 
 async function login(): Promise<MatrixCreds> {
   console.log("No bot device on this machine yet. Logging in once to create it.\n");
@@ -89,8 +71,22 @@ async function writeConfig(me: string): Promise<void> {
   console.log(`Wrote ${paths.config}.`);
 }
 
+// config.json decides if it exists, then creds.json; a fresh machine is asked.
+async function chooseTransport(): Promise<"matrix" | "discord"> {
+  for (const file of [paths.config, paths.creds]) {
+    if (!fs.existsSync(file)) continue;
+    const kind = readJson<Record<string, unknown>>(file).transport ?? "matrix";
+    if (!isTransportKind(kind)) throw new Error(`${file}: "transport" must be "matrix" or "discord", not ${JSON.stringify(kind)}.`);
+    return kind;
+  }
+  const answer = (await ask("Chat system: matrix or discord? [matrix]: ", { fallback: "matrix" })).toLowerCase();
+  if (!isTransportKind(answer)) throw new Error('Answer "matrix" or "discord".');
+  return answer;
+}
+
 async function main(): Promise<void> {
   routeSdkLogsToStderr();
+  if ((await chooseTransport()) === "discord") return setupDiscord();
   const creds = fs.existsSync(paths.creds) ? (loadCreds("matrix") as MatrixCreds) : await login();
   const release = acquireLock();
   try {
@@ -140,8 +136,6 @@ async function main(): Promise<void> {
   process.exit(0);
 }
 
-const homeFlag = () => (process.env.AGENT_MESH_HOME ? ` --home "${paths.home.replaceAll("\\", "/")}"` : "");
-
 // Waits for the invite and joins right here, so one run of setup ends with a bot that is in its rooms.
 // Returns the rooms the bot is still not in.
 async function joinRooms(client: any, me: string, rooms: string[]): Promise<string[]> {
@@ -179,23 +173,6 @@ async function joinRooms(client: any, me: string, rooms: string[]): Promise<stri
     console.log(encrypted ? `Room ${room}: joined, encrypted.` : `⚠ Room ${room} is NOT encrypted. The channel refuses unencrypted rooms: create a new room with encryption on.`);
   }
   return [];
-}
-
-// Runs init-project for the folder the user names. Returns false if they skipped it or it failed.
-async function prepareProject(): Promise<boolean> {
-  if (!process.stdin.isTTY) return false;
-  console.log("\nWhich project folder does this agent work in? It gets the channel, statusline, hooks, rules and a start script.");
-  const folder = await ask("Project folder (Enter to skip): ");
-  if (!folder) return false;
-  const projectDir = path.resolve(folder);
-  if (!fs.existsSync(projectDir)) {
-    if ((await ask(`${projectDir} doesn't exist. Create it? [Y/n]: `)).toLowerCase().startsWith("n")) return false;
-    fs.mkdirSync(projectDir, { recursive: true });
-  }
-  console.log("");
-  const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "init-project.ts");
-  const result = spawnSync(process.execPath, [script, projectDir, ...(process.env.AGENT_MESH_HOME ? ["--home", paths.home] : [])], { stdio: "inherit" });
-  return result.status === 0;
 }
 
 main().catch((e) => {
