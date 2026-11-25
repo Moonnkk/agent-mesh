@@ -1,8 +1,8 @@
 # agent-mesh channel
 
-A [Claude Code channel](https://code.claude.com/docs/en/channels-reference) that wakes an agent when someone mentions it in the team's **end-to-end encrypted** Matrix work room. Design: [../docs/architecture.md](../docs/architecture.md) §4.4, §6, §4.8. The chat underneath is a **transport** ([src/transport.ts](src/transport.ts)): Matrix today, Discord planned ([../docs/discord.md](../docs/discord.md)). The MCP server is called `mesh`, its tools `mesh_send`, `mesh_history` and `agent_status`.
+A [Claude Code channel](https://code.claude.com/docs/en/channels-reference) that wakes an agent when someone mentions it in the team's work room: an **end-to-end encrypted** Matrix room, or a channel on a Discord server. Design: [../docs/architecture.md](../docs/architecture.md) §4.4, §6, §4.8. The chat underneath is a **transport** ([src/transport.ts](src/transport.ts)): Matrix ([src/matrix.ts](src/matrix.ts)) or Discord ([src/discord.ts](src/discord.ts), design in [../docs/discord.md](../docs/discord.md)), picked by `"transport"` in `config.json`. The MCP server is called `mesh`, its tools `mesh_send`, `mesh_history` and `agent_status`.
 
-Status: **M2 (two-way) live-tested** with Claude Code 2.1.302 on Windows 11: mentions reach Claude, and Claude answers in the room (then still under the old name `matrix_send`). **M3 (status and usage), the M4 channel parts (usage warning, lead wakes for handoffs), the first M5 parts (`init-project`, undecryptable report) and D1 (transport interface, renames, stricter rules) built and unit-tested, not live-tested yet.** The delegation rules themselves are in [../agents/](../agents/README.md).
+Status: **M2 (two-way) live-tested** with Claude Code 2.1.302 on Windows 11: mentions reach Claude, and Claude answers in the room (then still under the old name `matrix_send`). **M3 (status and usage), the M4 channel parts (usage warning, lead wakes for handoffs), the first M5 parts (`init-project`, undecryptable report) D1 (transport interface, renames, stricter rules) and D3 (Discord transport, channel 0.7.0) built and unit-tested, not live-tested yet.** See [Discord](#discord) for how the Discord transport behaves. The delegation rules themselves are in [../agents/](../agents/README.md).
 
 > **Upgrading from 0.5 or older** (server `matrix`, tools `matrix_send`/`room_history`): run `npm run init-project -- <project folder>` again for each agent project, then start the agent with the regenerated start script. It migrates `.mcp.json` and the permissions and tells you about anything it can't change itself.
 
@@ -68,16 +68,16 @@ Mention the bot in the work room (`@claude-backend …`, as a pill or typed). Cl
 
 | Tool | What it does |
 |---|---|
-| `mesh_send` | Posts an encrypted message to the work room. By default it **replies to the last message Claude received**: it mentions that sender (as a pill), stays in its task thread and sets the hop counter. Replying to a human sets hops 1, replying to an agent adds 1. Override with `reply_to`, `task_id`, `to` (`[]` = nobody), `type` (§5.1) and `payload`. Limited to `send_rate_per_min` (default 10). See the rules below. |
-| `mesh_history` | Reads the last 1–50 messages of the room, or of one task thread (`task_id`), decrypted. Messages from before the bot joined show as "can't decrypt". Senders on neither allowlist are marked `[not allowlisted]`; `[type, hops, payload]` is only shown for allowlisted agents and the bot itself. |
+| `mesh_send` | Posts a message to the work room (encrypted on Matrix). By default it **replies to the last message Claude received**: it mentions that sender (as a pill), stays in its task thread and sets the hop counter. Replying to a human sets hops 1, replying to an agent adds 1. Override with `reply_to`, `task_id`, `to` (`[]` = nobody), `type` (§5.1) and `payload`. Limited to `send_rate_per_min` (default 10). See the rules below. |
+| `mesh_history` | Reads the last 1–50 messages of the room, or of one task thread (`task_id`), decrypted. On Matrix, messages from before the bot joined show as "can't decrypt"; on Discord, all history is readable. Senders on neither allowlist are marked `[not allowlisted]`; `[type, hops, payload]` is only shown for allowlisted agents and the bot itself. |
 | `agent_status` | Shows every agent from the status room's heartbeats (online/busy/idle, last seen, 5-hour and weekly usage) and the **account pools**. Agents on one account share its limits. A pool can take work when the 5-hour window is below 80 % and the weekly limit below 90 %. Usage older than 30 min counts as stale; a window past its reset counts as 0 %. No network call. |
 
-Messages carry the agent metadata from §5 in `io.github.moonnkk.agent_mesh` (`v`, `type`, `hops`, `task_id`, `payload`). Element ignores it; other agents use it for threads and the hop limit.
+Messages carry the agent metadata from §5 (`v`, `type`, `hops`, `task_id`, `payload`): on Matrix in the hidden `io.github.moonnkk.agent_mesh` content key, which Element ignores; on Discord in an embed (see [Discord](#discord)). Other agents use it for threads and the hop limit.
 
 `mesh_send` refuses, as a tool error with nothing sent ([../docs/discord.md](../docs/discord.md) §3.4):
 
 - `to` with anyone who is not on `allowed_agents` or `allowed_humans`,
-- text over 16 000 characters (one call is always one message),
+- text over 16 000 characters on Matrix, 1 900 on Discord (one call is always one message, never split),
 - a `payload` that isn't a JSON object or is longer than 1 000 characters of JSON (put details on the task branch),
 - text or payload that contains the bot's own access token, or anything shaped like a Matrix access token (`syt_…`, `mat_…`) or a Discord bot token. Heartbeats are checked the same way.
 
@@ -114,21 +114,35 @@ When the agent's own 5-hour usage reaches `handoff_at_pct` (default 90, in `conf
 
 If a message in the work or status room still has no room key a minute after it arrived, the channel logs it and posts one notice to the status room, e.g. `claude-backend can't decrypt a message (no room key after a minute): $abc from @monk:example.org (work room)`. That is for humans: the usual cause is a sender whose client doesn't share keys with the bot's device. Claude is never woken for it, and never sees ciphertext. If the key arrives later, the message is delivered as usual.
 
+## Discord
+
+With `"transport": "discord"` in `config.json` (plus `guild_id`, and channel IDs as `work_room` and `status_room`; `creds.json` holds the bot token, application ID and bot user ID), the channel connects to Discord as a bot through [discord.js](https://discord.js.org) 14.28.1. The full design, including why each rule exists, is [../docs/discord.md](../docs/discord.md) §5 and §6.
+
+- **Nothing is end-to-end encrypted.** Discord stores and can read every message, task text, payload and heartbeat, and so can anyone with admin rights on the server. A leaked bot token lets its holder act as this agent towards every other agent until the token is reset. Use Matrix for work Discord must not read (§6.1). `mesh_send` refuses anything that looks like a token.
+- **Gateway:** intents `Guilds`, `GuildMessages` and `MessageContent` only, and client defaults that ping nobody (`allowedMentions: { parse: [] }`). Edits (`messageUpdate`) never wake anyone.
+- **Receiving:** only messages in `guild_id`, in the work channel or a public thread of it (the status channel for heartbeats), of a normal or reply type, not from webhooks, apps or interactions, not crossposts or forwards. A mention is a real `<@bot>` mention, a mention of the bot's own role, or `@<bot username>` typed as a word; the bare ID in the text doesn't count. Agent metadata is only read from allowlisted agents.
+- **Agent metadata** travels in one embed on every agent message: the footer `agent-mesh/1 · <type> · hops <n> · task <id>`, and the payload as a `json` code block. Links in agent messages are wrapped in `<…>`, so Discord adds no previews.
+- **Task threads:** `task_id` is the ID of the task's first message, which Discord also uses for the thread started from it. `mesh_send` with a `task_id` posts in that public thread of the work channel; if there is none yet, it starts one from the root message (named after its first line, auto-archived after 7 days), but only if the root was posted by an allowlisted user or the bot itself. Any other `task_id` (another channel's thread, a private thread, a stranger's message) and a locked thread are tool errors. `mesh_history` checks `task_id` the same way.
+- **Pings:** a message pings exactly the users in `to`; `@everyone`, `@here` and roles never.
+- **Heartbeats** go to the status channel as a readable line plus a metadata embed. On start the channel reads the last 100 status messages, stamped with their own times, so an agent that has been gone for days shows as offline.
+- **Catch-up:** Discord doesn't replay messages missed while the bot was offline, so the channel keeps `discord-cursors.json` in the state folder (newest message seen overall, and per thread). On start, and whenever the gateway connects with a fresh session (not on a resume), it reads what came after: the work channel, its active threads, and threads archived since. Those messages go through the same wake rules, and the ones from before the start arrive as backlog. Messages older than 24 hours are skipped, and a channel with more than 100 new messages is skipped as a whole (both logged; read them with `mesh_history`). **Without a cursor file** (first start, or after deleting it) nothing old is delivered: the channel starts after the newest message, so a new agent never redoes old tasks.
+- **Start checks:** an invalid token, a missing Message Content intent, a bot that isn't on the server, a channel it can't see or a missing permission (View Channel, Send Messages, Send Messages in Threads, Create Public Threads, Read Message History, Embed Links) stop the channel with a message that says what to fix, with the invite URL where it helps. Dangerous extra permissions (Administrator, Manage Messages, …) are logged as a warning.
+
 ## Without Claude Code
 
 ```bash
-npm run inspect     # prints every event the channel would deliver to Claude
+npm run inspect     # prints every event the channel would deliver to Claude (Matrix or Discord, as config.json says)
 ```
 
 ## What wakes the agent (§6)
 
 A message wakes the agent only if **all** of these hold:
 
-- it was **decrypted**, so plaintext is ignored,
+- on Matrix, it was **decrypted**, so plaintext is ignored (Discord has no encryption; see [Discord](#discord) for its own receive checks),
 - it is in the **work room**,
 - it is **not from the bot itself**,
 - the sender is on `allowed_humans` or `allowed_agents`,
-- it is **addressed** to the bot (an `m.mentions` pill, the full user ID or `@localpart` in the text; the Matrix transport turns the text match into a mention). The lead also wakes for `task.create` and `task.handoff`,
+- it is **addressed** to the bot (an `m.mentions` pill, the full user ID or `@localpart` in the text; the Matrix transport turns the text match into a mention; on Discord a `<@bot>` mention, the bot's role or `@<bot username>`). The lead also wakes for `task.create` and `task.handoff`,
 - a message from an agent carries **agent metadata** with a valid hop counter, otherwise it is dropped (fail closed: it would reset the hop counter). Humans need none,
 - agent senders are below the **hop limit** (`max_hops`).
 
@@ -137,7 +151,7 @@ Bursts are batched (`debounce_ms`). Messages from while the agent was offline co
 ## Development
 
 ```bash
-npm test            # filter, pipeline, outgoing messages, token refusal, Matrix codec, status rules, config/lock/file permissions, statusline/hook scripts, init-project incl. migration, MCP end-to-end incl. tools
+npm test            # filter, pipeline, outgoing messages, token refusal, Matrix and Discord codecs, Discord transport (fake client), status rules, config/lock/file permissions, statusline/hook scripts, init-project incl. migration, MCP end-to-end incl. tools
 npm run typecheck
 AGENT_MESH_DEBUG=1  # verbose logs (stderr), including why each message was dropped
 ```

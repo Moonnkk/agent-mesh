@@ -1,5 +1,6 @@
 // Dev tool: runs the channel the way Claude Code does (MCP over stdio) and prints
-// every event it would deliver to Claude. No Claude Code needed.
+// every event it would deliver to Claude. No Claude Code needed. Connects to whichever
+// transport config.json names (Matrix or Discord), exactly like the real channel.
 //   npm run inspect            (uses ~/.agent-mesh, or AGENT_MESH_HOME)
 import path from "node:path";
 import { fileURLToPath } from "node:url";

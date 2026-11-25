@@ -6,7 +6,7 @@ const { LogLevel, LogService } = botSdk;
 const debug = Boolean(process.env.AGENT_MESH_DEBUG);
 
 export function log(...args: unknown[]): void {
-  console.error("[matrix-channel]", ...args);
+  console.error("[agent-mesh]", ...args);
 }
 
 export function logDebug(...args: unknown[]): void {

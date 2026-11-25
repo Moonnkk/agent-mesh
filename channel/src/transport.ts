@@ -2,6 +2,7 @@
 // matrix.ts is one implementation, discord.ts (D3) the second. Everything above it is shared.
 import type { Inbound } from "./filter.ts";
 import type { SendRequest } from "./outgoing.ts";
+import type { Config, Creds, DiscordCreds, MatrixCreds } from "./state.ts";
 import type { Heartbeat } from "./status.ts";
 import type { Undecryptable } from "./undecryptable.ts";
 
@@ -41,3 +42,15 @@ export const USER_ID_SHAPE: Record<TransportKind, string> = {
 };
 
 export const isTransportKind = (v: unknown): v is TransportKind => TRANSPORT_KINDS.includes(v as TransportKind);
+
+// config.json picks the transport (X1); checkCreds already made sure creds.json is for the same one.
+// The factories are passed in, so this module stays light (the statusline imports it via state.ts).
+export type TransportFactories = {
+  matrix(creds: MatrixCreds, config: Config, onFatal: (err: Error) => void): Promise<Transport>;
+  discord(creds: DiscordCreds, config: Config, onFatal: (err: Error) => void): Promise<Transport>;
+};
+
+export function openTransport(config: Config, creds: Creds, onFatal: (err: Error) => void, factories: TransportFactories): Promise<Transport> {
+  if (config.transport === "discord") return factories.discord(creds as DiscordCreds, config, onFatal);
+  return factories.matrix(creds as MatrixCreds, config, onFatal);
+}
