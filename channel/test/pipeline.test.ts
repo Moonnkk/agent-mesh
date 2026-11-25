@@ -3,10 +3,11 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Debouncer } from "../src/debounce.ts";
 import type { FilterContext, Inbound } from "../src/filter.ts";
-import type { ChannelPayload } from "../src/format.ts";
+import { formatBatch, type ChannelPayload } from "../src/format.ts";
 import { createPipeline } from "../src/pipeline.ts";
 
 const ctx: FilterContext = {
+  kind: "matrix",
   me: "@agent:x",
   workRoomId: "!work",
   isLead: false,
@@ -23,7 +24,7 @@ const msg = (over: Partial<Inbound> = {}): Inbound => ({
   body: `@agent message ${n}`,
   ts: Date.now(),
   encrypted: true,
-  mentions: [],
+  mentions: ["@agent:x"],
   ...over,
 });
 
@@ -48,7 +49,7 @@ test("live messages are delivered once, as one batch", async () => {
   p.handle(a);
   p.handle(a); // duplicate (e.g. late decryption)
   p.handle(msg());
-  p.handle(msg({ body: "not addressed" }));
+  p.handle(msg({ body: "not addressed", mentions: [] }));
   await sleep(50);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].meta.count, "2");
@@ -69,4 +70,15 @@ test("backlog: few messages as a batch, many as one summary", async () => {
   await sleep(50);
   assert.equal(sent.at(-1)!.meta.msg_type, "backlog_summary");
   assert.equal(sent.at(-1)!.meta.count, "3");
+});
+
+test("the payload reaches Claude as its own meta attribute, never in the text (§3.4)", () => {
+  const agent = { type: "task.assign", hops: 1, payload: { branch: "task/x" } };
+  const p = formatBatch([msg({ body: "first" }), msg({ body: "do it", sender: "@lead:x", agent })]);
+  assert.equal(p.meta.payload, '{"branch":"task/x"}');
+  assert.doesNotMatch(p.content, /task\/x/);
+  // Only the delivered (last) message's payload; none, too big or not an object: no attribute.
+  assert.equal(formatBatch([msg({ agent }), msg()]).meta.payload, undefined);
+  assert.equal(formatBatch([msg({ agent: { hops: 1, payload: { big: "x".repeat(1000) } } })]).meta.payload, undefined);
+  assert.equal(formatBatch([msg({ agent: { hops: 1, payload: "text" } })]).meta.payload, undefined);
 });

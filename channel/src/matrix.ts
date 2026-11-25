@@ -1,11 +1,15 @@
-// Matrix side of the channel: the bot's one permanent device, E2EE, sync.
+// Matrix transport (discord.md §3.1): the bot's one permanent device, E2EE, sync.
+// Rendering and parsing are in matrix-codec.ts; this file does the network part.
 import botSdk from "@vector-im/matrix-bot-sdk";
 import cryptoNode from "@matrix-org/matrix-sdk-crypto-nodejs";
 import { enableBackupIfPresent } from "./backup.ts";
-import { toInbound, type Inbound } from "./filter.ts";
 import { log, logDebug } from "./log.ts";
-import { paths, type Config, type Creds } from "./state.ts";
-import { DecryptionWatch, type Undecryptable } from "./undecryptable.ts";
+import { buildContent, heartbeatContent, historyLine, MATRIX_MAX_TEXT, parseHeartbeat, toInbound } from "./matrix-codec.ts";
+import type { SendRequest } from "./outgoing.ts";
+import { paths, type Config, type MatrixCreds } from "./state.ts";
+import type { Heartbeat } from "./status.ts";
+import type { Transport, TransportHandlers } from "./transport.ts";
+import { DecryptionWatch, undecryptableContent } from "./undecryptable.ts";
 
 const { MatrixClient, RustSdkCryptoStorageProvider, SimpleFsStorageProvider } = botSdk;
 // StoreType is an ambient const enum in the typings but a real object at runtime.
@@ -13,7 +17,7 @@ const { StoreType } = cryptoNode as any;
 
 export class FatalMatrixError extends Error {}
 
-export function createClient(creds: Creds): any {
+export function createClient(creds: MatrixCreds): any {
   const storage = new SimpleFsStorageProvider(paths.syncStore);
   const cryptoStore = new RustSdkCryptoStorageProvider(paths.crypto, StoreType.Sqlite);
   return new MatrixClient(creds.homeserverUrl, creds.accessToken, storage, cryptoStore);
@@ -37,7 +41,7 @@ function stopOnRevokedToken(client: any, onFatal: (err: Error) => void): void {
 }
 
 // Opens the client and checks everything before any event is handled; call start() once the handlers are ready.
-export async function prepare(creds: Creds, config: Config, onFatal: (err: Error) => void) {
+export async function createMatrixTransport(creds: MatrixCreds, config: Config, onFatal: (err: Error) => void): Promise<Transport> {
   const client = createClient(creds);
   stopOnRevokedToken(client, onFatal);
 
@@ -45,6 +49,7 @@ export async function prepare(creds: Creds, config: Config, onFatal: (err: Error
   if (whoami.device_id !== creds.deviceId) {
     throw new FatalMatrixError(`Token belongs to device ${whoami.device_id}, expected ${creds.deviceId}.`);
   }
+  const me: string = whoami.user_id;
   await client.crypto.prepare();
   if (!(await client.crypto.isRecoveryAvailable())) {
     throw new FatalMatrixError("This bot has no cross-signing identity yet. Run `npm run setup` before inviting it to any room.");
@@ -61,7 +66,7 @@ export async function prepare(creds: Creds, config: Config, onFatal: (err: Error
       await client.joinRoom(roomId);
       log(`Joined ${roomId}`);
     } catch (e: any) {
-      throw new FatalMatrixError(`Can't join ${roomId}: ${e.body?.error ?? e.message}. Invite ${whoami.user_id} first.`);
+      throw new FatalMatrixError(`Can't join ${roomId}: ${e.body?.error ?? e.message}. Invite ${me} first.`);
     }
   }
   for (const roomId of ourRooms) {
@@ -71,10 +76,27 @@ export async function prepare(creds: Creds, config: Config, onFatal: (err: Error
   }
 
   const backupVersion = await enableBackupIfPresent(client);
+  const historyCtx = { me, allowedAgents: new Set(config.allowedAgents), allowedHumans: new Set(config.allowedHumans) };
 
   let reportTimer: ReturnType<typeof setInterval> | undefined;
 
-  async function start(onMessage: (ev: Inbound) => void, onUndecryptable?: (items: Undecryptable[]) => void): Promise<void> {
+  async function sendStatus(content: Record<string, unknown>): Promise<string> {
+    if (!statusRoomId) throw new Error("No status room configured.");
+    return await client.sendMessage(statusRoomId, content);
+  }
+
+  async function start(handlers: TransportHandlers): Promise<void> {
+    // Status room: heartbeats only, stamped with the server's time. Everything else goes to the wake rules.
+    const route = (roomId: string, event: any) => {
+      if (roomId === statusRoomId) {
+        const hb = parseHeartbeat(event);
+        if (hb) handlers.onHeartbeat(hb, String(event.sender), Number(event.origin_server_ts ?? 0));
+        return;
+      }
+      const ev = toInbound(roomId, event, true, me);
+      if (ev) handlers.onMessage(ev);
+    };
+
     // Only accept invites to our own rooms.
     client.on("room.invite", async (roomId: string) => {
       if (!ourRooms.has(roomId)) return logDebug(`Ignoring invite to ${roomId}`);
@@ -83,14 +105,12 @@ export async function prepare(creds: Creds, config: Config, onFatal: (err: Error
     });
 
     // Only decrypted events count (wake rule 0). Plaintext messages in our rooms are ignored.
-    client.on("room.decrypted_event", (roomId: string, event: any) => {
-      const ev = toInbound(roomId, event, true);
-      if (ev) onMessage(ev);
-    });
+    client.on("room.decrypted_event", (roomId: string, event: any) => route(roomId, event));
 
     // Retry failed decryptions when a room key arrives later (spike finding 5).
     const pending = new Map<string, { roomId: string; event: any; since: number }>();
-    // Still undecryptable after a minute: report it once (architecture §4.8).
+    // Still undecryptable after a minute: report it once to the humans in the status room,
+    // never to Claude (architecture §4.8).
     const watch = new DecryptionWatch();
     client.on("room.failed_decryption", (roomId: string, event: any, e: Error) => {
       if (!ourRooms.has(roomId)) return;
@@ -102,7 +122,8 @@ export async function prepare(creds: Creds, config: Config, onFatal: (err: Error
       const due = watch.due(Date.now());
       if (!due.length) return;
       log(`Still can't decrypt after a minute: ${due.map((d) => `${d.eventId} from ${d.sender}`).join(", ")}`);
-      onUndecryptable?.(due);
+      if (statusRoomId) sendStatus(undecryptableContent(me, due)).catch((e: any) => log("Undecryptable report failed:", e?.body?.error ?? e?.message ?? e));
+      handlers.onUndecryptable?.(due);
     }, 10_000);
     client.on("to_device.decrypted", async (msg: any) => {
       if (msg.type !== "m.room_key" && msg.type !== "m.forwarded_room_key") return;
@@ -116,14 +137,13 @@ export async function prepare(creds: Creds, config: Config, onFatal: (err: Error
           pending.delete(eventId);
           watch.resolved(eventId);
           logDebug(`Late decryption worked for ${eventId}`);
-          const ev = toInbound(item.roomId, clear.raw, true);
-          if (ev) onMessage(ev);
+          route(item.roomId, clear.raw);
         } catch {}
       }
     });
 
     await client.start();
-    log(`Connected as ${whoami.user_id} (device ${whoami.device_id}), work room ${workRoomId}` + (backupVersion ? `, key backup v${backupVersion}` : ""));
+    log(`Connected as ${me} (device ${whoami.device_id}), work room ${workRoomId}` + (backupVersion ? `, key backup v${backupVersion}` : ""));
   }
 
   function stop(): void {
@@ -132,13 +152,12 @@ export async function prepare(creds: Creds, config: Config, onFatal: (err: Error
   }
 
   // The SDK encrypts automatically because the rooms are encrypted.
-  async function send(content: Record<string, unknown>): Promise<string> {
-    return await client.sendMessage(workRoomId, content);
+  async function send(req: SendRequest): Promise<string> {
+    return await client.sendMessage(workRoomId, buildContent(req));
   }
 
-  async function sendStatus(content: Record<string, unknown>): Promise<string> {
-    if (!statusRoomId) throw new Error("No status room configured.");
-    return await client.sendMessage(statusRoomId, content);
+  async function sendHeartbeat(hb: Heartbeat): Promise<void> {
+    await sendStatus(heartbeatContent(hb));
   }
 
   async function decryptOrNull(raw: any): Promise<any> {
@@ -171,19 +190,11 @@ export async function prepare(creds: Creds, config: Config, onFatal: (err: Error
 
     const lines: string[] = [];
     for (const raw of events) {
-      const time = new Date(raw.origin_server_ts ?? 0).toISOString().replace("T", " ").slice(0, 16);
-      const ev = await decryptOrNull(raw);
-      if (!ev) {
-        lines.push(`${time} ${raw.sender}: (can't decrypt: sent before this bot joined, or key missing) [${raw.event_id}]`);
-        continue;
-      }
-      if (ev.type !== "m.room.message" || typeof ev.content?.body !== "string") continue;
-      const agent = ev.content["dev.goelden.agent"];
-      const tag = agent ? ` [${agent.type ?? "chat"}, hops ${agent.hops ?? 0}]` : "";
-      lines.push(`${time} ${ev.sender}${tag}: ${ev.content.body} [${raw.event_id}]`);
+      const line = historyLine(raw, await decryptOrNull(raw), historyCtx);
+      if (line) lines.push(line);
     }
     return lines.length ? lines.join("\n") : "(no messages)";
   }
 
-  return { client, me: whoami.user_id as string, workRoomId, statusRoomId, start, send, sendStatus, history, stop };
+  return { kind: "matrix", me, workRoomId, maxText: MATRIX_MAX_TEXT, start, send, sendHeartbeat, history, stop };
 }

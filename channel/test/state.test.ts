@@ -1,0 +1,99 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { acquireLock, checkCreds, credsSecret, parseConfig, parseWhoamiSid, restrictToCurrentUser, writePrivateJson } from "../src/state.ts";
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "am-state-"));
+
+const base = { work_room: "!w:x", allowed_agents: ["@claude-lead:x"], allowed_humans: ["@monk:x"] };
+
+test("config: transport defaults to matrix, anything else than matrix/discord is fatal", () => {
+  assert.equal(parseConfig(base).transport, "matrix");
+  assert.equal(parseConfig({ ...base, transport: "matrix" }).transport, "matrix");
+  assert.throws(() => parseConfig({ ...base, transport: "slack" }), /"transport" must be "matrix" or "discord", not "slack"/);
+  assert.throws(() => parseConfig({ ...base, transport: 1 }), /"transport" must be/);
+  const discord = parseConfig({ transport: "discord", guild_id: "111111111111111111", work_room: "222222222222222222", allowed_agents: ["444444444444444444"], allowed_humans: [] });
+  assert.equal(discord.transport, "discord");
+  assert.equal(discord.guildId, "111111111111111111");
+});
+
+test("config: every allowlisted ID must be a user ID of the transport (§3.2)", () => {
+  assert.deepEqual(parseConfig(base).allowedAgents, ["@claude-lead:x"]);
+  assert.throws(() => parseConfig({ ...base, allowed_humans: ["@monk:x", "monk"] }), /"allowed_humans" contains "monk", which is not valid\. Use Matrix user IDs/);
+  assert.throws(() => parseConfig({ ...base, allowed_agents: [42] }), /"allowed_agents" contains 42/);
+  assert.throws(() => parseConfig({ ...base, allowed_agents: "@claude-lead:x" }), /"allowed_agents" must be a list/);
+  assert.throws(() => parseConfig({ ...base, transport: "discord" }), /contains "@claude-lead:x", which is not valid\. Use Discord user IDs/);
+  assert.deepEqual(parseConfig({ work_room: "!w:x" }).allowedHumans, []);
+  assert.throws(() => parseConfig({}), /"work_room" is required/);
+});
+
+test("creds: transport defaults to matrix and must match config.json", () => {
+  const matrix = { homeserverUrl: "https://m", userId: "@b:x", deviceId: "D", accessToken: "tok" };
+  assert.equal(credsSecret(checkCreds(matrix, "matrix")), "tok");
+  assert.equal(checkCreds({ ...matrix, transport: "matrix" }, "matrix").userId, "@b:x");
+  assert.throws(() => checkCreds(matrix, "discord"), /is for matrix, but config\.json says "transport": "discord"/);
+  const discord = { transport: "discord", token: "t0k", applicationId: "1", userId: "2" };
+  assert.equal(credsSecret(checkCreds(discord, "discord")), "t0k");
+  assert.throws(() => checkCreds(discord, "matrix"), /is for discord, but config\.json says "transport": "matrix"/);
+  assert.throws(() => checkCreds({ ...matrix, transport: "irc" }, "matrix"), /"transport" must be/);
+  assert.throws(() => checkCreds(null, "matrix"), /not a JSON object/);
+});
+
+test("lock: takes channel.lock and the old crypto.lock, releases both", () => {
+  const dir = tmp();
+  const files = [path.join(dir, "channel.lock"), path.join(dir, "crypto.lock")];
+  const release = acquireLock(files);
+  for (const f of files) assert.equal(fs.readFileSync(f, "utf8"), String(process.pid));
+  assert.throws(() => acquireLock(files), /in use by process/); // this process is alive
+  release();
+  for (const f of files) assert.equal(fs.existsSync(f), false);
+});
+
+test("lock: an old channel holding only crypto.lock keeps a new one out; stale locks are taken over", () => {
+  const dir = tmp();
+  const files = [path.join(dir, "channel.lock"), path.join(dir, "crypto.lock")];
+  fs.writeFileSync(files[1], String(process.pid)); // an old (0.5) process: alive, only the old lock
+  assert.throws(() => acquireLock(files), /in use by process/);
+  assert.equal(fs.existsSync(files[0]), false, "the new lock isn't left behind");
+
+  fs.writeFileSync(files[0], "999999999"); // no such process
+  fs.writeFileSync(files[1], "not a pid");
+  const release = acquireLock(files);
+  for (const f of files) assert.equal(fs.readFileSync(f, "utf8"), String(process.pid));
+  release();
+});
+
+test("whoami output gives the user's SID", () => {
+  assert.equal(parseWhoamiSid('"desktop-1\\\\brenn","S-1-5-21-1004336348-1177238915-682003330-1001"\r\n'), "S-1-5-21-1004336348-1177238915-682003330-1001");
+  assert.equal(parseWhoamiSid(""), undefined);
+});
+
+test("private files are restricted to the current user after every write (§3.5)", () => {
+  const file = path.join(tmp(), "creds.json");
+  writePrivateJson(file, { accessToken: "a" });
+  writePrivateJson(file, { accessToken: "b" }); // rewritten: still restricted
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { accessToken: "b" });
+  if (process.platform === "win32") {
+    const acl = spawnSync("icacls", [file], { encoding: "utf8" }).stdout;
+    assert.doesNotMatch(acl, /\(I\)/, "no inherited entries");
+    assert.equal(acl.split(/\r?\n/).filter((l) => l.includes(":(")).length, 1, `only one entry:\n${acl}`);
+  } else {
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  }
+});
+
+test("failing to restrict a file warns instead of crashing", () => {
+  const missing = path.join(tmp(), "nope.json");
+  const errors: unknown[] = [];
+  const original = console.error;
+  console.error = (...a: unknown[]) => void errors.push(a.join(" "));
+  try {
+    assert.equal(restrictToCurrentUser(missing, "linux"), false);
+  } finally {
+    console.error = original;
+  }
+  assert.match(String(errors[0]), /couldn't restrict .*nope\.json/);
+});
