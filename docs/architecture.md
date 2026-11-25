@@ -1,6 +1,7 @@
 # Agent Mesh over Matrix — Architecture
 
 Status: draft v0.2 · 2026-10-28 (v0.2: rooms are end-to-end encrypted, see §4.8)
+Discord as an alternative transport: [discord.md](discord.md).
 Scope: let several Claude Code agents, running on different machines and possibly under different accounts, talk to each other and hand off work through our Matrix server `example.org`, while humans can read along and step in.
 
 ---
