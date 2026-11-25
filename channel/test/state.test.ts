@@ -77,9 +77,20 @@ test("private files are restricted to the current user after every write (§3.5)
   writePrivateJson(file, { accessToken: "b" }); // rewritten: still restricted
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { accessToken: "b" });
   if (process.platform === "win32") {
-    const acl = spawnSync("icacls", [file], { encoding: "utf8" }).stdout;
-    assert.doesNotMatch(acl, /\(I\)/, "no inherited entries");
-    assert.equal(acl.split(/\r?\n/).filter((l) => l.includes(":(")).length, 1, `only one entry:\n${acl}`);
+    // The ACL as SDDL (SIDs, not localized names). Protected (no inheritance), no inherited entries, and nobody
+    // besides this user, SYSTEM and Administrators. The last two can appear as explicit entries when the process
+    // runs elevated (the token's default ACL, e.g. on CI runners); like OpenSSH for private keys, that's accepted.
+    const saved = path.join(tmp(), "acl.txt");
+    assert.equal(spawnSync("icacls", [file, "/save", saved], { encoding: "utf8" }).status, 0);
+    const sddl = fs.readFileSync(saved, "utf16le");
+    const me = parseWhoamiSid(spawnSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }).stdout);
+    assert.match(sddl, /D:P/, `protected DACL:\n${sddl}`);
+    const aces = [...sddl.matchAll(/\(([^;()]*);([^;()]*);[^;()]*;[^;()]*;[^;()]*;([^;()]+)\)/g)];
+    assert.ok(aces.some((a) => a[3] === me), `an entry for the current user:\n${sddl}`);
+    for (const [ace, , flags, sid] of aces) {
+      assert.doesNotMatch(flags, /ID/, `not inherited: ${ace}`);
+      assert.ok([me, "SY", "BA", "S-1-5-18", "S-1-5-32-544"].includes(sid), `only the user, SYSTEM, Administrators: ${ace}`);
+    }
   } else {
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   }
