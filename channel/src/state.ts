@@ -21,6 +21,7 @@ export const paths = {
   recoveryKey: path.join(home, "RECOVERY_KEY.txt"),
   usage: path.join(home, "usage.json"),
   state: path.join(home, "state.json"),
+  discordCursors: path.join(home, "discord-cursors.json"), // catch-up cursors of the Discord transport
 };
 
 // Write via a temp file + rename, so a reader never sees half a file.
@@ -47,7 +48,7 @@ export type MatrixCreds = {
   accessToken: string;
 };
 
-// Written by the Discord setup (D4); nothing reads it yet.
+// Written by the Discord setup (D4), read by discord.ts.
 export type DiscordCreds = {
   transport: "discord";
   token: string;
@@ -62,7 +63,7 @@ export const credsSecret = (c: Creds): string => (c.transport === "discord" ? c.
 
 export type Config = {
   transport: TransportKind;
-  guildId?: string; // Discord only, unused until D3
+  guildId?: string; // Discord only, required there (checked in discord.ts)
   workRoom: string;
   statusRoom?: string;
   role: string;

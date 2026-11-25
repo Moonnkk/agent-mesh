@@ -1,6 +1,7 @@
 // agent-mesh channel: a Claude Code channel (MCP server over stdio) that wakes this agent
 // for messages addressed to it in the team's work room, and lets it answer there (mesh_send)
-// and catch up (mesh_history). The chat underneath is a Transport (transport.ts): Matrix today.
+// and catch up (mesh_history). The chat underneath is a Transport (transport.ts): Matrix or Discord,
+// picked by "transport" in config.json.
 //
 // Start it through Claude Code, e.g.:
 //   claude --dangerously-load-development-channels server:mesh
@@ -12,16 +13,18 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import type { FilterContext, Inbound } from "./filter.ts";
 import { formatUsageWarning, type ChannelPayload } from "./format.ts";
 import { log, routeSdkLogsToStderr } from "./log.ts";
+import { createDiscordTransport, FatalDiscordError } from "./discord.ts";
 import { createMatrixTransport, FatalMatrixError } from "./matrix.ts";
 import { Conversation, RateLimiter } from "./outgoing.ts";
 import { createPipeline } from "./pipeline.ts";
 import { startPublisher } from "./publisher.ts";
 import { findToken, tokenRefusal } from "./secrets.ts";
-import { acquireLock, credsSecret, loadConfig, loadCreds, paths, readJsonOrUndefined, type MatrixCreds } from "./state.ts";
+import { acquireLock, credsSecret, loadConfig, loadCreds, paths, readJsonOrUndefined } from "./state.ts";
 import { acceptHeartbeat, buildHeartbeat, HandoffWatch, StatusCache, summarize, type Heartbeat, type LocalState, type LocalUsage } from "./status.ts";
 import { createToolHandler, TOOLS, type ToolDeps } from "./tools.ts";
+import { openTransport } from "./transport.ts";
 
-const VERSION = "0.6.0";
+const VERSION = "0.7.0";
 
 const INSTRUCTIONS = [
   'Messages from the team\'s work room arrive as <channel source="mesh" ...> events.',
@@ -89,7 +92,7 @@ async function shutdown(code: number): Promise<void> {
 
 async function fail(err: unknown): Promise<void> {
   const message = err instanceof Error ? err.message : String(err);
-  const expected = err instanceof FatalMatrixError || err instanceof ConfigError;
+  const expected = err instanceof FatalMatrixError || err instanceof FatalDiscordError || err instanceof ConfigError;
   log(expected ? `Stopped: ${message}` : "Unexpected error:", expected ? "" : err);
   toolDeps = undefined;
   await notify({ content: `agent-mesh channel stopped: ${message}`, meta: { msg_type: "channel_error" } }).catch(() => {});
@@ -160,10 +163,9 @@ async function run(): Promise<void> {
   } catch (e: any) {
     throw new ConfigError(e?.message ?? String(e));
   }
-  if (config.transport !== "matrix") throw new ConfigError('The Discord transport isn\'t built yet. Use "transport": "matrix".');
   releaseLock = acquireLock();
 
-  const transport = await createMatrixTransport(creds as MatrixCreds, config, (err) => void fail(err));
+  const transport = await openTransport(config, creds, (err) => void fail(err), { matrix: createMatrixTransport, discord: createDiscordTransport });
   stopTransport = transport.stop;
   const ctx: FilterContext = {
     kind: transport.kind,
