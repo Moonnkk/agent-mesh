@@ -62,7 +62,7 @@ test("enforces the hop limit for agents but not for humans", () => {
 
 test("fails closed: an agent message without valid metadata never wakes (F1)", () => {
   const reason = "agent message without agent metadata (no valid hops)";
-  assert.equal(decide(fromAgent({ agent: undefined }), ctx).reason, reason);
+  assert.deepEqual(decide(fromAgent({ agent: undefined }), ctx), { wake: false, reason, notable: true }); // logged even without debug
   assert.equal(decide(fromAgent({ agent: { type: "task.result" } }), ctx).reason, reason);
   assert.equal(decide(fromAgent({ agent: { hops: "2" as any } }), ctx).reason, reason);
   assert.equal(decide(fromAgent({ agent: { hops: -5 } }), ctx).reason, reason);

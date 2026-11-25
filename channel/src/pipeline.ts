@@ -4,7 +4,7 @@
 import { Debouncer } from "./debounce.ts";
 import { decide, type FilterContext, type Inbound } from "./filter.ts";
 import { formatBacklogSummary, formatBatch, type ChannelPayload } from "./format.ts";
-import { logDebug } from "./log.ts";
+import { log, logDebug } from "./log.ts";
 
 export type PipelineOptions = {
   debounceMs: number;
@@ -35,7 +35,7 @@ export function createPipeline(ctx: FilterContext, opts: PipelineOptions, send: 
       if (seen.size > SEEN_LIMIT) seen.delete(seen.values().next().value!);
 
       const decision = decide(ev, ctx);
-      logDebug(`${ev.eventId} from ${ev.sender}: ${decision.wake ? "wake" : "drop"} (${decision.reason})`);
+      (decision.notable ? log : logDebug)(`${ev.eventId} from ${ev.sender}: ${decision.wake ? "wake" : "drop"} (${decision.reason})`);
       if (!decision.wake) return;
       opts.onWake?.(ev, ctx.allowedHumans.has(ev.sender));
       (ev.ts < opts.startedAt ? backlog : live).push(ev);
