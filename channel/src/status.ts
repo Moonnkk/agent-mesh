@@ -1,6 +1,7 @@
 // Agent status and usage (architecture §4.5, §5.2, §7): heartbeats in the status room,
 // a cache of everyone's latest heartbeat, and the freshness/eligibility rules the lead uses.
-// Pure logic, so it can be unit-tested without Matrix.
+// Transport-neutral: each transport renders and parses heartbeats itself.
+// Pure logic, so it can be unit-tested without a chat server.
 
 export type UsageWindow = { used_percentage: number; resets_at: number }; // resets_at: epoch seconds
 
@@ -62,31 +63,19 @@ export function buildHeartbeat(a: {
   };
 }
 
-const pct = (w: UsageWindow | undefined) => (w ? `${Math.round(w.used_percentage)}%` : "?");
-
-// m.notice so it reads as a status line in Element; agents use dev.goelden.agent.
-export function heartbeatContent(hb: Heartbeat): Record<string, unknown> {
-  const name = hb.agent.slice(1).split(":")[0];
-  return {
-    msgtype: "m.notice",
-    body: `${name} (${hb.role}${hb.is_lead ? ", lead" : ""}, account ${hb.account || "?"}): ${hb.state} · 5h ${pct(hb.usage.five_hour)} · 7d ${pct(hb.usage.seven_day)}`,
-    "m.mentions": {},
-    "dev.goelden.agent": hb,
-  };
+// Only accept a heartbeat for the agent that actually sent it (no spoofing someone else's status),
+// and only from this bot or an allowlisted agent (discord.md §3.1, review F4). Same rule on every transport.
+export function acceptHeartbeat(hb: Heartbeat, sender: string, me: string, allowedAgents: ReadonlySet<string>): boolean {
+  return hb.agent === sender && (sender === me || allowedAgents.has(sender));
 }
 
-// Only accept a heartbeat for the agent that actually sent it (no spoofing someone else's status).
-export function parseHeartbeat(meta: any, sender: string): Heartbeat | null {
-  if (meta?.type !== "status.heartbeat" || meta.agent !== sender) return null;
-  return meta as Heartbeat;
-}
-
+// Keeps the newest heartbeat per agent, ordered by receivedAt (server time), never by the sender-controlled sent_ts.
 export class StatusCache {
   private readonly entries = new Map<string, { hb: Heartbeat; receivedAt: number }>();
 
   update(hb: Heartbeat, receivedAt = Date.now()): void {
     const prev = this.entries.get(hb.agent);
-    if (prev && prev.hb.sent_ts > hb.sent_ts) return; // older heartbeat arriving late
+    if (prev && prev.receivedAt > receivedAt) return; // older heartbeat arriving late
     this.entries.set(hb.agent, { hb, receivedAt });
   }
 

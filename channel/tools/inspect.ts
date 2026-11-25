@@ -13,7 +13,7 @@ const client = new Client({ name: "agent-mesh-inspect", version: "0" });
 client.fallbackNotificationHandler = async (n: any) => {
   if (n.method !== "notifications/claude/channel") return;
   const attrs = Object.entries(n.params.meta ?? {}).map(([k, v]) => `${k}="${v}"`).join(" ");
-  console.log(`\n<channel source="matrix" ${attrs}>\n${n.params.content}\n</channel>`);
+  console.log(`\n<channel source="mesh" ${attrs}>\n${n.params.content}\n</channel>`);
 };
 
 await client.connect(transport);

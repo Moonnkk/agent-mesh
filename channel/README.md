@@ -1,8 +1,10 @@
-# matrix-channel
+# agent-mesh channel
 
-A [Claude Code channel](https://code.claude.com/docs/en/channels-reference) that wakes an agent when someone mentions it in the team's **end-to-end encrypted** Matrix work room. Design: [../docs/architecture.md](../docs/architecture.md) §4.4, §6, §4.8.
+A [Claude Code channel](https://code.claude.com/docs/en/channels-reference) that wakes an agent when someone mentions it in the team's **end-to-end encrypted** Matrix work room. Design: [../docs/architecture.md](../docs/architecture.md) §4.4, §6, §4.8. The chat underneath is a **transport** ([src/transport.ts](src/transport.ts)): Matrix today, Discord planned ([../docs/discord.md](../docs/discord.md)). The MCP server is called `mesh`, its tools `mesh_send`, `mesh_history` and `agent_status`.
 
-Status: **M2 (two-way) live-tested** with Claude Code 2.1.302 on Windows 11: mentions reach Claude, and Claude answers in the room with `matrix_send`. **M3 (status and usage), the M4 channel parts (usage warning, lead wakes for handoffs) and the first M5 parts (`init-project`, undecryptable report) built and unit-tested, not live-tested yet.** The delegation rules themselves are in [../agents/](../agents/README.md).
+Status: **M2 (two-way) live-tested** with Claude Code 2.1.302 on Windows 11: mentions reach Claude, and Claude answers in the room (then still under the old name `matrix_send`). **M3 (status and usage), the M4 channel parts (usage warning, lead wakes for handoffs), the first M5 parts (`init-project`, undecryptable report) and D1 (transport interface, renames, stricter rules) built and unit-tested, not live-tested yet.** The delegation rules themselves are in [../agents/](../agents/README.md).
+
+> **Upgrading from 0.5 or older** (server `matrix`, tools `matrix_send`/`room_history`): run `npm run init-project -- <project folder>` again for each agent project, then start the agent with the regenerated start script. It migrates `.mcp.json` and the permissions and tells you about anything it can't change itself.
 
 ## Requirements
 
@@ -27,7 +29,9 @@ The step-by-step guide for users is [../SETUP.md](../SETUP.md). In short, `setup
 
 Running `setup` again is safe: it keeps everything that already exists and only does what is missing.
 
-State lives in `~/.agent-mesh/`, or in `AGENT_MESH_HOME` if set: `creds.json` (token), `crypto/`, `config.json`, `sync.json`. Never copy this folder to another machine; every machine gets its own bot.
+State lives in `~/.agent-mesh/`, or in `AGENT_MESH_HOME` if set: `creds.json` (token), `crypto/`, `config.json`, `sync.json`, `channel.lock`. Never copy this folder to another machine; every machine gets its own bot. `creds.json` is restricted to the current user after every write (`icacls` on Windows, `chmod 600` elsewhere); if that fails, the channel warns.
+
+`config.json` has `"transport": "matrix"` (missing means `matrix`; anything else than `matrix` or `discord` stops the channel). `creds.json` may name its transport too, and it must match. Every ID in `allowed_agents` and `allowed_humans` must be a valid user ID (`@name:server`), otherwise the channel refuses to start.
 
 ## Run it
 
@@ -41,31 +45,41 @@ It writes four files there, and merges into the first three if they exist:
 
 | File | Content |
 |---|---|
-| `.mcp.json` | the `matrix` channel server |
-| `.claude/settings.local.json` | permissions for the three tools, the statusline and the busy/idle hooks (see [Status and usage](#status-and-usage-m3)) |
+| `.mcp.json` | the `mesh` channel server |
+| `.claude/settings.local.json` | permissions for the three tools (`mcp__mesh__mesh_send`, `mcp__mesh__mesh_history`, `mcp__mesh__agent_status`), **deny rules** that keep Claude's file tools out of the bot state folder, the statusline and the busy/idle hooks (see [Status and usage](#status-and-usage-m3)) |
 | `CLAUDE.local.md` | imports the agent rules from [../agents/](../agents/README.md): `agent.md`, plus `lead.md` if `config.json` has `"is_lead": true` (override with `--lead` / `--worker`) |
 | `start-agent.cmd` (Windows) or `start-agent.sh` | starts Claude Code with the channel. If `claude` isn't on PATH, it uses the full path where it found it. |
 
 They contain paths of this machine. In a git repository, the ones it created are added to `.git/info/exclude`, so they don't get committed. Running it again is safe, and updates the paths after moving the checkout. If the project already had a statusline, it is replaced, and the command says so.
 
+The deny rules are `Read(//<state folder>/**)` and `Edit(//<state folder>/**)` for the actual state folder, in Claude Code's [absolute path syntax](https://code.claude.com/docs/en/permissions#read-and-edit) (on Windows `C:\Users\anna\.agent-mesh` becomes `//c/Users/anna/.agent-mesh`). The Read rule also covers Grep and Glob and blocks Edit and Write on the same path; the Edit rule adds NotebookEdit. They don't stop Bash or scripts from reading the folder: see [../SETUP.md](../SETUP.md#day-to-day).
+
+**Migration from the `matrix` names.** `init-project` removes an old `matrix` server from `.mcp.json` if it is ours (it runs `channel/src/index.ts`, or has `AGENT_MESH_HOME` in its env) and warns about any other server of that name; removes exactly `mcp__matrix__matrix_send`, `mcp__matrix__room_history` and `mcp__matrix__agent_status` from the allow list (never a wildcard) and the approval for `matrix` in `enabledMcpjsonServers`; warns if `.claude/settings.json` or `~/.claude/settings.json` still allow the old tools (it never writes those); and fails with an error if a start script it didn't write still says `server:matrix`. Claude Code may also remember an approval for a server named `matrix` outside the project; `claude mcp reset-project-choices` in the project clears it.
+
 Then start the agent in that project with the start script, which runs:
 
 ```bash
-claude --dangerously-load-development-channels server:matrix
+claude --dangerously-load-development-channels server:mesh
 ```
 
-Mention the bot in the work room (`@claude-backend …`, as a pill or typed). Claude gets it as `<channel source="matrix" sender="…" …>`.
+Mention the bot in the work room (`@claude-backend …`, as a pill or typed). Claude gets it as `<channel source="mesh" sender="…" …>`. When the sending agent attached a `payload`, it comes as its own attribute `payload="{…}"` (JSON), never mixed into the text.
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
-| `matrix_send` | Posts an encrypted message to the work room. By default it **replies to the last message Claude received**: it mentions that sender (as a pill), stays in its task thread and sets the hop counter. Replying to a human sets hops 1, replying to an agent adds 1. Override with `reply_to`, `task_id`, `to` (`[]` = nobody), `type` (§5.1) and `payload`. Limited to `send_rate_per_min` (default 10). |
-| `room_history` | Reads the last 1–50 messages of the room, or of one task thread (`task_id`), decrypted. Messages from before the bot joined show as "can't decrypt". |
-
+| `mesh_send` | Posts an encrypted message to the work room. By default it **replies to the last message Claude received**: it mentions that sender (as a pill), stays in its task thread and sets the hop counter. Replying to a human sets hops 1, replying to an agent adds 1. Override with `reply_to`, `task_id`, `to` (`[]` = nobody), `type` (§5.1) and `payload`. Limited to `send_rate_per_min` (default 10). See the rules below. |
+| `mesh_history` | Reads the last 1–50 messages of the room, or of one task thread (`task_id`), decrypted. Messages from before the bot joined show as "can't decrypt". Senders on neither allowlist are marked `[not allowlisted]`; `[type, hops, payload]` is only shown for allowlisted agents and the bot itself. |
 | `agent_status` | Shows every agent from the status room's heartbeats (online/busy/idle, last seen, 5-hour and weekly usage) and the **account pools**. Agents on one account share its limits. A pool can take work when the 5-hour window is below 80 % and the weekly limit below 90 %. Usage older than 30 min counts as stale; a window past its reset counts as 0 %. No network call. |
 
 Messages carry the agent metadata from §5 in `dev.goelden.agent` (`v`, `type`, `hops`, `task_id`, `payload`). Element ignores it; other agents use it for threads and the hop limit.
+
+`mesh_send` refuses, as a tool error with nothing sent ([../docs/discord.md](../docs/discord.md) §3.4):
+
+- `to` with anyone who is not on `allowed_agents` or `allowed_humans`,
+- text over 16 000 characters (one call is always one message),
+- a `payload` that isn't a JSON object or is longer than 1 000 characters of JSON (put details on the task branch),
+- text or payload that contains the bot's own access token, or anything shaped like a Matrix access token (`syt_…`, `mat_…`) or a Discord bot token. Heartbeats are checked the same way.
 
 ## Status and usage (M3)
 
@@ -76,7 +90,7 @@ Each agent posts a **heartbeat** to the encrypted status room (`status_room` in 
 - otherwise every `heartbeat_interval_s` (default 300),
 - and `offline` on shutdown.
 
-In Element a heartbeat reads like `claude-backend (worker, account monk): idle · 5h 23% · 7d 41%`. The channel only accepts a heartbeat from the agent it describes, and only from itself or `allowed_agents`.
+In Element a heartbeat reads like `claude-backend (worker, account monk): idle · 5h 23% · 7d 41%`. The channel only accepts a heartbeat from the agent it describes, and only from itself or `allowed_agents`. "Last seen" and online/offline use the homeserver's timestamp of the heartbeat, never the time the sender wrote into it, so an old heartbeat delivered late doesn't make an agent look online.
 
 The usage numbers come from Claude Code's **statusline** (Pro/Max only, after the first reply in a session). Busy/idle comes from two **hooks**. `init-project` adds both to the project's `.claude/settings.local.json`. By hand it looks like this; `--home` is only needed when the state isn't in `~/.agent-mesh`:
 
@@ -94,7 +108,7 @@ They write `usage.json` and `state.json` into the state folder; the channel read
 
 ## Usage warning (M4)
 
-When the agent's own 5-hour usage reaches `handoff_at_pct` (default 90, in `config.json`), the channel sends Claude one event: `<channel source="matrix" msg_type="usage_warning" five_hour_pct="…" resets_at="…">`. It comes once per 5-hour window and tells the agent to hand off its task ([../agents/agent.md](../agents/agent.md)). It needs the statusline from above, but no status room. A value above 100 turns it off.
+When the agent's own 5-hour usage reaches `handoff_at_pct` (default 90, in `config.json`), the channel sends Claude one event: `<channel source="mesh" msg_type="usage_warning" five_hour_pct="…" resets_at="…">`. It comes once per 5-hour window and tells the agent to hand off its task ([../agents/agent.md](../agents/agent.md)). It needs the statusline from above, but no status room. A value above 100 turns it off.
 
 ## Messages that can't be decrypted (M5)
 
@@ -114,7 +128,8 @@ A message wakes the agent only if **all** of these hold:
 - it is in the **work room**,
 - it is **not from the bot itself**,
 - the sender is on `allowed_humans` or `allowed_agents`,
-- it is **addressed** to the bot (an `m.mentions` pill, the full user ID or `@localpart` in the text). The lead also wakes for `task.create` and `task.handoff`,
+- it is **addressed** to the bot (an `m.mentions` pill, the full user ID or `@localpart` in the text; the Matrix transport turns the text match into a mention). The lead also wakes for `task.create` and `task.handoff`,
+- a message from an agent carries **agent metadata** with a valid hop counter, otherwise it is dropped (fail closed: it would reset the hop counter). Humans need none,
 - agent senders are below the **hop limit** (`max_hops`).
 
 Bursts are batched (`debounce_ms`). Messages from while the agent was offline come as one batch, or as a summary above `max_backlog`.
@@ -122,7 +137,7 @@ Bursts are batched (`debounce_ms`). Messages from while the agent was offline co
 ## Development
 
 ```bash
-npm test            # filter, pipeline, outgoing messages, status rules, statusline/hook scripts, init-project, MCP end-to-end incl. tools
+npm test            # filter, pipeline, outgoing messages, token refusal, Matrix codec, status rules, config/lock/file permissions, statusline/hook scripts, init-project incl. migration, MCP end-to-end incl. tools
 npm run typecheck
 AGENT_MESH_DEBUG=1  # verbose logs (stderr), including why each message was dropped
 ```

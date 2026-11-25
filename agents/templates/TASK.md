@@ -1,13 +1,13 @@
 # Task: <short title>
 
-- **Task thread:** `<task_id>` (Matrix event ID of the thread's first message)
+- **Task thread:** `<task_id>` (message ID of the thread's first message)
 - **Branch:** `task/<slug>`, from `<base branch>` at `<commit>`
-- **Requested by:** `<Matrix ID of the human>`
-- **Created:** <date> by `<lead's Matrix ID>`
+- **Requested by:** `<user ID of the human>`
+- **Created:** <date> by `<lead's user ID>`
 
 ## Goal
 
-<What should be true when this is done, in two or three sentences. Write it for someone who has not seen the Matrix thread.>
+<What should be true when this is done, in two or three sentences. Write it for someone who has not seen the thread.>
 
 ## Spec
 
