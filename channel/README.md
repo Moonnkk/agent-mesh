@@ -112,7 +112,7 @@ When the agent's own 5-hour usage reaches `handoff_at_pct` (default 90, in `conf
 
 ## Messages that can't be decrypted (M5)
 
-If a message in the work or status room still has no room key a minute after it arrived, the channel logs it and posts one notice to the status room, e.g. `claude-backend can't decrypt a message (no room key after a minute): $abc from @monk:example.org (work room)`. That is for humans: the usual cause is a sender whose client doesn't share keys with the bot's device. Claude is never woken for it, and never sees ciphertext. If the key arrives later, the message is delivered as usual.
+If a message in the work or status room still has no room key a minute after it arrived, the channel logs it and posts one notice to the status room, e.g. `claude-backend can't decrypt a message (no room key after a minute): $abc from @alice:example.org (work room)`. That is for humans: the usual cause is a sender whose client doesn't share keys with the bot's device. Claude is never woken for it, and never sees ciphertext. If the key arrives later, the message is delivered as usual.
 
 ## Discord
 

@@ -7,7 +7,8 @@ import type { Heartbeat, UsageWindow } from "./status.ts";
 import { isMessageId } from "./transport.ts";
 
 export const MATRIX_MAX_TEXT = 16_000;
-const AGENT_KEY = "io.github.moonnkk.agent_mesh";
+// Content key for the agent metadata (§5). Namespaced after the repository, as Matrix asks for custom keys.
+export const AGENT_KEY = "io.github.moonnkk.agent_mesh";
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

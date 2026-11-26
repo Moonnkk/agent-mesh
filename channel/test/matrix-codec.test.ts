@@ -8,7 +8,7 @@ const me = "@claude-backend:example.org";
 const event = (content: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
   type: "m.room.message",
   event_id: "$e",
-  sender: "@monk:example.org",
+  sender: "@alice:example.org",
   origin_server_ts: 42,
   content: { msgtype: "m.text", ...content },
   ...over,
@@ -45,7 +45,7 @@ test("toInbound reads mentions, thread and agent metadata", () => {
   assert.deepEqual(ev, {
     roomId: "!work",
     eventId: "$e",
-    sender: "@monk:example.org",
+    sender: "@alice:example.org",
     body: "do it",
     ts: 42,
     encrypted: true,
@@ -58,10 +58,10 @@ test("toInbound reads mentions, thread and agent metadata", () => {
 });
 
 test("buildContent: mention pills, escaped HTML, agent metadata", () => {
-  const c = buildContent({ text: "done <b>now</b>\nbranch x", to: ["@monk:example.org"], type: "task.result", hops: 2, payload: { branch: "x" } });
-  assert.equal(c.body, "monk: done <b>now</b>\nbranch x");
-  assert.equal(c.formatted_body, '<a href="https://matrix.to/#/%40monk%3Aexample.org">monk</a>: done &lt;b&gt;now&lt;/b&gt;<br>branch x');
-  assert.deepEqual(c["m.mentions"], { user_ids: ["@monk:example.org"] });
+  const c = buildContent({ text: "done <b>now</b>\nbranch x", to: ["@alice:example.org"], type: "task.result", hops: 2, payload: { branch: "x" } });
+  assert.equal(c.body, "alice: done <b>now</b>\nbranch x");
+  assert.equal(c.formatted_body, '<a href="https://matrix.to/#/%40alice%3Aexample.org">alice</a>: done &lt;b&gt;now&lt;/b&gt;<br>branch x');
+  assert.deepEqual(c["m.mentions"], { user_ids: ["@alice:example.org"] });
   assert.deepEqual(c["io.github.moonnkk.agent_mesh"], { v: 1, type: "task.result", hops: 2, payload: { branch: "x" } });
   assert.equal(c["m.relates_to"], undefined);
 });
