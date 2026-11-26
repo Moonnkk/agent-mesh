@@ -25,7 +25,7 @@ test("refuses anything shaped like a Discord bot token or a Matrix access token"
 test("doesn't refuse ordinary text, IDs and code", () => {
   for (const text of [
     "The syt_ prefix marks Synapse tokens; never post one.",
-    "Branch task/invoices at commit 3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f, event $abc:goelden.dev",
+    "Branch task/invoices at commit 3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f, event $abc:example.org",
     "see https://github.com/Moonnkk/agent-mesh/pull/4 and file channel/src/matrix-codec.ts",
     "Discord user 123456789012345678, version 1.2.3",
     "const x = a.b.c; my_snake_case_variable_name_here",

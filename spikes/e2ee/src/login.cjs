@@ -26,6 +26,18 @@ function ask(question, { hidden = false, fallback = "" } = {}) {
   });
 }
 
+// Finds the homeserver from the user's server name via .well-known, as Element does; else https://<server>.
+async function discoverHomeserver(userId) {
+  const host = /^@[^:]+:(.+)$/.exec(userId)?.[1]?.replace(/:\d+$/, "");
+  if (!host || !/^[A-Za-z0-9.-]+$/.test(host)) return "";
+  try {
+    const res = await fetch(`https://${host}/.well-known/matrix/client`, { signal: AbortSignal.timeout(5000) });
+    const url = res.ok ? (await res.json())?.["m.homeserver"]?.base_url : undefined;
+    if (typeof url === "string" && url.startsWith("https://")) return url.replace(/\/+$/, "");
+  } catch {}
+  return `https://${host}`;
+}
+
 async function main() {
   if (fs.existsSync(credsFile)) {
     console.error(`${credsFile} already exists. This bot already has a device.`);
@@ -33,12 +45,13 @@ async function main() {
     process.exit(1);
   }
 
-  const homeserverUrl = await ask("Homeserver [https://matrix.goelden.dev]: ", { fallback: "https://matrix.goelden.dev" });
-  const user = await ask("Bot user (e.g. @claude-spike:goelden.dev): ");
-  const room = await ask("Encrypted test room (alias or ID, e.g. #agents-test:goelden.dev): ");
+  const user = await ask("Bot user (e.g. @claude-spike:example.org): ");
+  const found = await discoverHomeserver(user);
+  const homeserverUrl = await ask(found ? `Homeserver [${found}]: ` : "Homeserver URL (https://…): ", { fallback: found });
+  const room = await ask("Encrypted test room (alias or ID, e.g. #agents-test:example.org): ");
   const password = await ask("Bot password (not shown): ", { hidden: true });
-  if (!user || !room || !password) {
-    console.error("User, room and password are required.");
+  if (!user || !homeserverUrl || !room || !password) {
+    console.error("User, homeserver, room and password are required.");
     process.exit(1);
   }
 

@@ -7,8 +7,8 @@ Library under test: [`@vector-im/matrix-bot-sdk`](https://github.com/element-hq/
 
 ## Before you start (server side, once)
 
-1. Create a bot account, e.g. `@claude-spike:goelden.dev`. Use one bot per machine you test on.
-2. Create a room with **encryption on**, e.g. `#agents-test:goelden.dev`. **Do not invite the bot yet.** See "Order matters" below.
+1. Create a bot account, e.g. `@claude-spike:example.org`. Use one bot per machine you test on.
+2. Create a room with **encryption on**, e.g. `#agents-test:example.org`. **Do not invite the bot yet.** See "Order matters" below.
 
 ## Run it (per machine)
 

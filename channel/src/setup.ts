@@ -16,6 +16,7 @@ import botSdk from "@vector-im/matrix-bot-sdk";
 import { ensureBackup } from "./backup.ts";
 import { log, routeSdkLogsToStderr } from "./log.ts";
 import { createClient } from "./matrix.ts";
+import { discoverHomeserver } from "./matrix-discovery.ts";
 import { ask, homeFlag, list, prepareProject } from "./prompt.ts";
 import { setupDiscord } from "./setup-discord.ts";
 import { acquireLock, loadCreds, paths, readJson, restrictToCurrentUser, writePrivateJson, type MatrixCreds } from "./state.ts";
@@ -25,10 +26,13 @@ const { MatrixAuth } = botSdk;
 
 async function login(): Promise<MatrixCreds> {
   console.log("No bot device on this machine yet. Logging in once to create it.\n");
-  const homeserverUrl = await ask("Homeserver [https://matrix.goelden.dev]: ", { fallback: "https://matrix.goelden.dev" });
-  const user = await ask("Bot user (e.g. @claude-backend:goelden.dev): ");
+  const user = await ask("Bot user (e.g. @claude-backend:example.org): ");
+  if (!isUserId.matrix(user)) throw new Error(`Not a Matrix user ID (@name:server): ${user || "(empty)"}`);
+  const found = await discoverHomeserver(user);
+  const homeserverUrl = await ask(found ? `Homeserver [${found}]: ` : "Homeserver URL (https://…): ", { fallback: found });
+  if (!homeserverUrl) throw new Error("A homeserver URL is required.");
   const password = await ask("Bot password (not shown, not stored): ", { hidden: true });
-  if (!user || !password) throw new Error("Bot user and password are required.");
+  if (!password) throw new Error("The bot password is required.");
   const deviceName = `agent-mesh (${os.hostname()}, ${process.platform})`;
   const client = await new MatrixAuth(homeserverUrl).passwordLogin(user, password, deviceName);
   const whoami = await client.getWhoAmI();

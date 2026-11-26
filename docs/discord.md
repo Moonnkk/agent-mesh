@@ -119,7 +119,7 @@ export const isUserId = { matrix: (s: string) => /^@[^:\s]+:\S+$/.test(s), disco
 | Task thread | `m.thread` relation to the root event | public thread started from the root message; `task_id` = root message ID = thread ID |
 | Mention | `m.mentions.user_ids` + pill | `<@id>` in the text, read from `message.mentions.users` |
 | Reply | `m.in_reply_to` | message reference (reply) |
-| Agent metadata | hidden `dev.goelden.agent` content key | embed (§5.3) |
+| Agent metadata | hidden `io.github.moonnkk.agent_mesh` content key | embed (§5.3) |
 | History for late joiners | ❌ can't decrypt messages from before joining | ✅ readable (`mesh_history`, backlog, status backfill) |
 
 ---

@@ -35,5 +35,5 @@ test("the report is a readable notice that no status cache takes for a heartbeat
 
   const many = undecryptableContent("@claude-a:x", Array.from({ length: 7 }, (_, i) => item(`$${i}`, 0, { room: "status" })));
   assert.match(many.body as string, /^claude-a can't decrypt 7 messages .*\$4 from @monk:x \(status room\), and 2 more$/);
-  assert.equal((many["dev.goelden.agent"] as any).events.length, 7);
+  assert.equal((many["io.github.moonnkk.agent_mesh"] as any).events.length, 7);
 });

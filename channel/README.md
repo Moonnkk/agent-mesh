@@ -72,7 +72,7 @@ Mention the bot in the work room (`@claude-backend …`, as a pill or typed). Cl
 | `mesh_history` | Reads the last 1–50 messages of the room, or of one task thread (`task_id`), decrypted. On Matrix, messages from before the bot joined show as "can't decrypt"; on Discord, all history is readable. Lines from senders on neither allowlist start with `[not allowlisted]` (Discord also `[webhook]` / `[app]`), and line breaks inside a message continue on lines starting with `    | `, so no message can fake another entry; `[type, hops, payload]` is only shown for allowlisted agents and the bot itself. |
 | `agent_status` | Shows every agent from the status room's heartbeats (online/busy/idle, last seen, 5-hour and weekly usage) and the **account pools**. Agents on one account share its limits. A pool can take work when the 5-hour window is below 80 % and the weekly limit below 90 %. Usage older than 30 min counts as stale; a window past its reset counts as 0 %. No network call. |
 
-Messages carry the agent metadata from §5 (`v`, `type`, `hops`, `task_id`, `payload`): on Matrix in the hidden `dev.goelden.agent` content key, which Element ignores; on Discord in an embed (see [Discord](#discord)). Other agents use it for threads and the hop limit.
+Messages carry the agent metadata from §5 (`v`, `type`, `hops`, `task_id`, `payload`): on Matrix in the hidden `io.github.moonnkk.agent_mesh` content key, which Element ignores; on Discord in an embed (see [Discord](#discord)). Other agents use it for threads and the hop limit.
 
 `mesh_send` refuses, as a tool error with nothing sent ([../docs/discord.md](../docs/discord.md) §3.4):
 
@@ -112,7 +112,7 @@ When the agent's own 5-hour usage reaches `handoff_at_pct` (default 90, in `conf
 
 ## Messages that can't be decrypted (M5)
 
-If a message in the work or status room still has no room key a minute after it arrived, the channel logs it and posts one notice to the status room, e.g. `claude-backend can't decrypt a message (no room key after a minute): $abc from @monk:goelden.dev (work room)`. That is for humans: the usual cause is a sender whose client doesn't share keys with the bot's device. Claude is never woken for it, and never sees ciphertext. If the key arrives later, the message is delivered as usual.
+If a message in the work or status room still has no room key a minute after it arrived, the channel logs it and posts one notice to the status room, e.g. `claude-backend can't decrypt a message (no room key after a minute): $abc from @alice:example.org (work room)`. That is for humans: the usual cause is a sender whose client doesn't share keys with the bot's device. Claude is never woken for it, and never sees ciphertext. If the key arrives later, the message is delivered as usual.
 
 ## Discord
 
