@@ -162,7 +162,7 @@ export function reportChannel(channelId: string, effective: bigint): ChannelRepo
   return { channelId, visible: (effective & VIEW_CHANNEL) === VIEW_CHANNEL, missing: missingPermissions(effective), extra: extraPermissions(effective) };
 }
 
-export const TEXT_CHANNEL_TYPES = [0, 5, 15]; // text, announcement, forum
+export const TEXT_CHANNEL_TYPES = [0, 2, 5, 13, 15, 16]; // text, voice, announcement, stage, forum, media: all have text chat
 
 // Text channels (other than the mesh channels) the bot can view: a leak on a shared server.
 export function otherVisibleChannels(

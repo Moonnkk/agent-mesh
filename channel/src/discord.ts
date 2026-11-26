@@ -251,12 +251,25 @@ export async function createDiscordTransport(
     else queued.push(m);
   });
   // messageUpdate is deliberately not handled (§5.1): edits and link unfurls never wake anyone.
+  // Backstop (review L1): that discord.js emits shardReady again after a re-identify is unverified, so a catch-up
+  // also runs after every reconnect, whether it ends in READY or RESUMED. Catch-up is idempotent (cursors, `seen`).
+  let reconnecting = false;
+  client.on("shardReconnecting", () => {
+    reconnecting = true;
+  });
   client.on("shardReady", () => {
     readyCount++;
+    const afterReconnect = reconnecting;
+    reconnecting = false;
     // The first READY belongs to the login. Every later one is a fresh IDENTIFY: Discord replays nothing.
-    if (readyCount > 1 && handlers) void runCatchUp("re-identify");
+    if ((readyCount > 1 || afterReconnect) && handlers) void runCatchUp(readyCount > 1 ? "re-identify" : "reconnect");
   });
-  client.on("shardResume", () => logDebug("Discord gateway resumed; missed events are replayed"));
+  client.on("shardResume", () => {
+    logDebug("Discord gateway resumed; missed events are replayed");
+    const afterReconnect = reconnecting;
+    reconnecting = false;
+    if (afterReconnect && handlers) void runCatchUp("reconnect");
+  });
   // discord.js only emits this for close codes it won't recover from (4004, 4014, ...).
   client.on("shardDisconnect", (ev: { code?: number }) => {
     if (stopped) return;
@@ -348,15 +361,24 @@ export async function createDiscordTransport(
 
   // One path for live messages, catch-up and backfill: the codec decides (§5.2), then the shared pipeline.
   function processRaw(raw: RawDiscordMessage): void {
+    const slot = cursorSlot(raw);
     const r = parseDiscordMessage(raw, parseCtx);
     if (r.kind === "drop") logDebug(`Discord ${raw.id} in ${raw.channelId}: dropped (${r.reason})`);
     else if (r.kind === "heartbeat") handlers!.onHeartbeat(r.hb, r.sender, r.receivedAt);
     else {
       authors.set(raw.id, raw.author.id);
       if (authors.size > 500) authors.delete(authors.keys().next().value!);
-      handlers!.onMessage(r.ev);
+      const delivery = handlers!.onMessage(r.ev);
+      // On its way to Claude: the cursors only pass it once it was delivered (review L3).
+      if (slot && delivery instanceof Promise) {
+        cursors.hold(raw.id);
+        void delivery.then((ok) => {
+          if (ok) cursors.release(slot.threadId, raw.id);
+          else log(`Discord ${raw.id} was not delivered to Claude; the next catch-up after a restart reads it again.`);
+        });
+        return;
+      }
     }
-    const slot = cursorSlot(raw);
     if (slot) cursors.advance(slot.threadId, raw.id);
   }
 

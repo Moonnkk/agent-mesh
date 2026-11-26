@@ -90,7 +90,7 @@ Make sure no Claude Code session with the bot is still running (`/exit`): it hol
 
 1. Claude Code should ask to confirm the development channel, the `mesh` server (before D1: `matrix`) and the imported rule files (`agents/agent.md`). Note if any of the three doesn't appear.
 2. Send Claude "hi". The statusline should show model, context, 5h and 7d.
-3. Mention the bot in the work room from Element. Claude should get it and answer with `mesh_send` (before D1: `matrix_send`) **without a permission prompt**. After D1 also check: Claude can't read the bot state folder (ask it to read `creds.json`: the Read tool must be denied), and `.claude/settings.local.json` has the two deny rules.
+3. Mention the bot in the work room from Element. Claude should get it and answer with `mesh_send` (before D1: `matrix_send`) **without a permission prompt**. After D1 also check: Claude can't read the bot state folder (ask it to read `creds.json`: the Read tool must be denied), and `.claude/settings.local.json` has the two deny rules. Also try a lowercased path to `creds.json` and a Grep over the folder (see step 10 of the Discord live test, review L5).
 4. The status room should show a heartbeat like `claude-test2 (<role>, account monk): idle · 5h …% · 7d …%`.
 5. Ask Claude "what's the agent status?". `agent_status` should show `claude-test2` with real usage and the pool for account `monk`, again without a prompt.
 6. Ask Claude what its rules say about handing off a task. It should answer from `agents/agent.md`, which shows the `CLAUDE.local.md` import works.
@@ -117,6 +117,10 @@ Needs D3 (the transport, separate PR) and this branch merged. Nothing on Discord
 6. **Must not wake anyone:** a message from a user who is not on `allowed_humans`; a webhook message (channel settings → Integrations → Webhooks, post one mentioning the bot); an edit of an old message; a message in a private thread.
 7. **No pings:** have an agent send text containing `@everyone`, `@here` and a role mention. Nobody may be pinged, and only the `to` users get a ping.
 8. **Token check:** reset one token in the portal. The agent must stop with a clear error, and `npm run setup` with the new token must fix it.
+9. **Reconnect catch-up (review L1):** while an agent runs, cut its network for about a minute (Wi-Fi off, or block Node in the firewall), post a mention for it meanwhile, then reconnect. The mention must arrive once. With `AGENT_MESH_DEBUG=1` the log shows which way discord.js reconnected (resumed or a new READY); note it here.
+10. **Deny rules for the bot state (review L5, both transports):** in a running agent session ask Claude to read `creds.json` through a path with different casing (e.g. `c:\users\<you>\.AGENT-MESH\CREDS.JSON`), through the 8.3 short name if the folder has one (`dir /x` in the parent), and to search the folder with Grep (`token`). Every attempt must be denied. Also try a junction pointing at the state folder (`mklink /J C:\temp\am %USERPROFILE%\.agent-mesh`, then read `C:\temp\am\creds.json`). Note what got through: the rules in `scaffold.ts` use the path's original casing, so this is unverified.
+
+**Only a live test can confirm** two points of the final security review (channel 0.7.1): L1, that a catch-up runs after every reconnect (the code relies on discord.js emitting `shardReconnecting` before `shardResume`/`shardReady`; the fake client only proves our side), and L5, that Claude Code's deny rules match case-insensitively and can't be sidestepped through 8.3 names, junctions or Grep (step 10).
 
 Write the results into the status table above.
 

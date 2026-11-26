@@ -2,6 +2,7 @@
 // or at the latest `maxWaitMs` after the first item, so a busy room can't starve it.
 export class Debouncer<T> {
   private items: T[] = [];
+  private waiters: ((delivered: boolean) => void)[] = [];
   private quietTimer: NodeJS.Timeout | undefined;
   private maxTimer: NodeJS.Timeout | undefined;
   private readonly quietMs: number;
@@ -14,11 +15,14 @@ export class Debouncer<T> {
     this.onFlush = onFlush;
   }
 
-  push(item: T): void {
+  // Resolves once the item's batch was flushed: true if onFlush succeeded, false if it threw. Never rejects.
+  push(item: T): Promise<boolean> {
     this.items.push(item);
+    const flushed = new Promise<boolean>((resolve) => this.waiters.push(resolve));
     clearTimeout(this.quietTimer);
     this.quietTimer = setTimeout(() => void this.flush(), this.quietMs);
     this.maxTimer ??= setTimeout(() => void this.flush(), this.maxWaitMs);
+    return flushed;
   }
 
   get pending(): number {
@@ -31,7 +35,15 @@ export class Debouncer<T> {
     this.quietTimer = this.maxTimer = undefined;
     if (!this.items.length) return;
     const batch = this.items;
+    const waiters = this.waiters;
     this.items = [];
-    await this.onFlush(batch);
+    this.waiters = [];
+    try {
+      await this.onFlush(batch);
+    } catch (e) {
+      for (const w of waiters) w(false);
+      throw e;
+    }
+    for (const w of waiters) w(true);
   }
 }

@@ -2,7 +2,7 @@
 // input checks. Transport-neutral: each transport renders a SendRequest itself.
 // Pure logic, so it can be unit-tested without a chat server.
 import type { Inbound } from "./filter.ts";
-import { isUserId, USER_ID_SHAPE, type TransportKind } from "./transport.ts";
+import { isMessageId, isUserId, MESSAGE_ID_SHAPE, USER_ID_SHAPE, type TransportKind } from "./transport.ts";
 
 export const MESSAGE_TYPES = ["chat", "task.create", "task.assign", "task.claim", "task.question", "task.result", "task.handoff", "task.cancel"] as const;
 export const MAX_PAYLOAD = 1000; // characters of JSON, on every transport
@@ -57,6 +57,11 @@ export class RateLimiter {
     this.stamps.push(t);
     return true;
   }
+
+  // The last token taken goes back: the message it was for was never posted (review L4).
+  giveBack(): void {
+    this.stamps.pop();
+  }
 }
 
 export type SendRequest = {
@@ -84,10 +89,17 @@ export function encodePayload(payload: unknown): string | undefined {
 
 export type SendRules = { kind: TransportKind; maxText: number };
 
-export function validate(args: { text?: unknown; to?: unknown; type?: unknown; payload?: unknown }, rules: SendRules): string | null {
+export function validate(
+  args: { text?: unknown; to?: unknown; type?: unknown; payload?: unknown; reply_to?: unknown; task_id?: unknown },
+  rules: SendRules,
+): string | null {
   if (typeof args.text !== "string" || !args.text.trim()) return "text is required";
   if (args.text.length > rules.maxText) {
     return `text is longer than ${rules.maxText} characters. Shorten it, or put the details on the task branch and send a summary.`;
+  }
+  // Both end up in the transport's request (on Matrix in m.relates_to as they are), so only real IDs (review L4).
+  for (const key of ["reply_to", "task_id"] as const) {
+    if (args[key] !== undefined && !isMessageId[rules.kind](args[key])) return `${key} must be ${MESSAGE_ID_SHAPE[rules.kind]}`;
   }
   const valid = isUserId[rules.kind];
   if (args.to !== undefined && (!Array.isArray(args.to) || args.to.some((u) => typeof u !== "string" || !valid(u)))) {

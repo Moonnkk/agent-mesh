@@ -83,10 +83,14 @@ test("otherVisibleChannels lists text channels the bot can view, except the mesh
     { id: "2", type: 0, name: "work" },
     { id: "3", type: 0, name: "general" },
     { id: "4", type: 0, name: "secret", permission_overwrites: hidden },
-    { id: "5", type: 2, name: "voice" },
+    { id: "5", type: 2, name: "voice" }, // voice, stage and media channels have a text chat too (review L6)
+    { id: "7", type: 13, name: "stage" },
+    { id: "8", type: 16, name: "media" },
+    { id: "9", type: 5, name: "news" },
+    { id: "10", type: 15, name: "forum" },
     { id: "6", type: 4, name: "category" },
   ];
-  assert.deepEqual(otherVisibleChannels(channels, base, ["2"]), ["#general"]);
+  assert.deepEqual(otherVisibleChannels(channels, base, ["2"]), ["#general", "#voice", "#stage", "#media", "#news", "#forum"]);
 });
 
 test("Message Content intent: either flag counts", () => {
