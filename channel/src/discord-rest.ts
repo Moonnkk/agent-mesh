@@ -9,8 +9,8 @@ export const API_BASE = "https://discord.com/api/v10";
 export class DiscordApiError extends Error {
   status: number;
   endpoint: string;
-  constructor(status: number, endpoint: string, detail: string) {
-    super(`Discord answered ${status} for GET ${endpoint}${detail ? `: ${detail}` : ""}`);
+  constructor(status: number, endpoint: string, detail: string, method = "GET") {
+    super(`Discord answered ${status} for ${method} ${endpoint}${detail ? `: ${detail}` : ""}`);
     this.status = status;
     this.endpoint = endpoint;
   }
@@ -24,26 +24,27 @@ export type RestOptions = {
 
 const MAX_RETRY_WAIT_MS = 60_000;
 
-// GET only: setup reads, it never writes to Discord. One retry after a 429, waiting `retry_after`.
-// Error messages carry the endpoint and Discord's own message, never the token.
-export function createRest(opts: RestOptions): { get<T = any>(endpoint: string): Promise<T> } {
+// Setup reads, with one write: PATCH /applications/@me to switch the Message Content intent on.
+// One retry after a 429, waiting `retry_after`. Error messages carry the endpoint and Discord's own
+// message, never the token.
+export function createRest(opts: RestOptions): { get<T = any>(endpoint: string): Promise<T>; patch<T = any>(endpoint: string, body: unknown): Promise<T> } {
   const doFetch = opts.fetch ?? fetch;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  return {
-    async get<T>(endpoint: string): Promise<T> {
-      for (let attempt = 0; ; attempt++) {
-        const res = await doFetch(API_BASE + endpoint, { method: "GET", headers: { Authorization: `Bot ${opts.token}` } });
-        const body: any = await res.json().catch(() => undefined);
-        if (res.status === 429 && attempt === 0) {
-          const seconds = Number(body?.retry_after ?? res.headers.get("retry-after") ?? 1);
-          await sleep(Math.min(Math.max(seconds, 0) * 1000, MAX_RETRY_WAIT_MS));
-          continue;
-        }
-        if (!res.ok) throw new DiscordApiError(res.status, endpoint, typeof body?.message === "string" ? body.message : "");
-        return body as T;
+  async function call<T>(method: "GET" | "PATCH", endpoint: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = { Authorization: `Bot ${opts.token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) };
+    for (let attempt = 0; ; attempt++) {
+      const res = await doFetch(API_BASE + endpoint, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      const answer: any = await res.json().catch(() => undefined);
+      if (res.status === 429 && attempt === 0) {
+        const seconds = Number(answer?.retry_after ?? res.headers.get("retry-after") ?? 1);
+        await sleep(Math.min(Math.max(seconds, 0) * 1000, MAX_RETRY_WAIT_MS));
+        continue;
       }
-    },
-  };
+      if (!res.ok) throw new DiscordApiError(res.status, endpoint, typeof answer?.message === "string" ? answer.message : "", method);
+      return answer as T;
+    }
+  }
+  return { get: (endpoint) => call("GET", endpoint), patch: (endpoint, body) => call("PATCH", endpoint, body) };
 }
 
 export type Rest = ReturnType<typeof createRest>;
@@ -55,7 +56,18 @@ export const GATEWAY_MESSAGE_CONTENT_LIMITED = 1 << 19;
 // Verified bots get the plain flag, unverified ones the "limited" flag; either lets message text through.
 export const messageContentIntentEnabled = (flags: number): boolean => ((flags & (GATEWAY_MESSAGE_CONTENT | GATEWAY_MESSAGE_CONTENT_LIMITED)) !== 0);
 
-export type BotInfo = { userId: string; username: string; applicationId: string; intentOk: boolean; isPublic: boolean };
+export type Person = { id: string; username: string };
+export type BotInfo = { userId: string; username: string; applicationId: string; flags: number; intentOk: boolean; isPublic: boolean; owner?: Person };
+
+// The person to propose for the human allowlist: the application's owner, or for a team the team's owner.
+export function applicationOwner(app: any): Person | undefined {
+  if (app?.team) {
+    const id = app.team.owner_user_id;
+    const user = (app.team.members ?? []).map((m: any) => m?.user).find((u: any) => u && String(u.id) === String(id));
+    return id && user ? { id: String(id), username: String(user.username) } : undefined;
+  }
+  return app?.owner?.id ? { id: String(app.owner.id), username: String(app.owner.username) } : undefined;
+}
 
 // A 401 on /users/@me means the token is wrong or was reset.
 export async function checkBot(rest: Rest): Promise<BotInfo> {
@@ -67,17 +79,60 @@ export async function checkBot(rest: Rest): Promise<BotInfo> {
     throw e;
   }
   const app: any = await rest.get("/applications/@me");
+  const flags = Number(app.flags ?? 0);
+  const owner = applicationOwner(app);
   return {
     userId: String(me.id),
     username: String(me.username),
     applicationId: String(app.id),
-    intentOk: messageContentIntentEnabled(Number(app.flags ?? 0)),
+    flags,
+    intentOk: messageContentIntentEnabled(flags),
     isPublic: app.bot_public === true,
+    ...(owner ? { owner } : {}),
   };
 }
 
 export const INTENT_HELP =
   "The Message Content intent is off for this bot, so it would never see message text. Switch it on: Developer Portal → your application → Bot → Privileged Gateway Intents → Message Content Intent. Then run `npm run setup` again.";
+
+// Discord lets a bot set only the *_LIMITED intent flag on its own application. Returns whether the
+// intent is on afterwards (confirmed by reading the application again); a refused PATCH is not an error.
+export async function ensureMessageContentIntent(rest: Rest, flags: number): Promise<boolean> {
+  if (messageContentIntentEnabled(flags)) return true;
+  try {
+    await rest.patch("/applications/@me", { flags: flags | GATEWAY_MESSAGE_CONTENT_LIMITED });
+    const app: any = await rest.get("/applications/@me");
+    return messageContentIntentEnabled(Number(app.flags ?? 0));
+  } catch (e) {
+    if (e instanceof DiscordApiError) return false;
+    throw e;
+  }
+}
+
+// ---- Picking the server and the channels --------------------------------------------------------
+export type Guild = { id: string; name: string };
+export type NamedChannel = { id: string; name: string };
+
+export async function fetchGuilds(rest: Rest): Promise<Guild[]> {
+  return (await rest.get<any[]>("/users/@me/guilds")).map((g) => ({ id: String(g.id), name: String(g.name) }));
+}
+
+// Waits until the bot is in at least one server. `again` asks the user to retry; false gives up.
+export async function waitForGuilds(rest: Rest, again: () => Promise<boolean>): Promise<Guild[] | undefined> {
+  for (;;) {
+    const guilds = await fetchGuilds(rest);
+    if (guilds.length) return guilds;
+    if (!(await again())) return undefined;
+  }
+}
+
+// Plain text channels (type 0), in the order of the server's channel list.
+export function textChannels(channels: { id: string; type: number; name?: string; position?: number }[]): NamedChannel[] {
+  return channels
+    .filter((c) => c.type === 0)
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+    .map((c) => ({ id: String(c.id), name: String(c.name ?? c.id) }));
+}
 
 // ---- Allowlist classification (§6.3) ------------------------------------------------------------
 export type UserKind = { id: string; bot: boolean } | { id: string; missing: true };
@@ -203,6 +258,11 @@ export async function checkChannel(rest: Rest, ctx: GuildContext, channelId: str
   if (channel.guild_id !== ctx.guildId) return { ...report, problem: "this channel is in a different server than the server ID" };
   if (channel.type !== 0) return { ...report, problem: "this is not a normal text channel" };
   return report;
+}
+
+// ---- Defaults for a single agent ----------------------------------------------------------------
+export function quickDefaults(owner?: Person): { role: string; isLead: boolean; account: string } {
+  return { role: "worker", isLead: false, account: owner?.username ?? "" };
 }
 
 // ---- config.json (§7.1) -------------------------------------------------------------------------

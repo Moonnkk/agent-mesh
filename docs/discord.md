@@ -274,11 +274,13 @@ A leaked or posted token: reset it in the developer portal (the old one stops at
 ### 7.2 `npm run setup` for Discord
 
 1. Asks for the transport. Discord →
-2. Asks for the bot token (hidden, in the user's own terminal). Logs in once to check it, reads the bot's user and application ID. A missing Message Content intent is detected and explained. Reminds about the portal settings (§6.2).
-3. Asks for the server ID, channel IDs, allowlisted humans and agents (user IDs: developer mode on, then right-click → Copy User ID), role, lead, account. Checks that agents are bots and humans aren't.
-4. Prints the **invite URL** (`permissions=309237730304` on a dedicated server, `permissions=0` on a shared one) and waits until the bot is in the server. No "identity first" ordering problem on Discord.
-5. Checks the bot's **effective** permissions in both channels (missing ones are errors, extra ones warnings) and whether it can see other channels.
-6. Asks for the project folder and runs `init-project`.
+2. Asks for the bot token (hidden, in the user's own terminal). Reads the bot (`GET /users/@me`) and the application (`GET /applications/@me`: IDs, flags, owner or team). If the Message Content intent is off, tries to switch it on with `PATCH /applications/@me` (`flags | GATEWAY_MESSAGE_CONTENT_LIMITED`, the only intent flag a bot may set on itself), reads the application again to confirm, and otherwise stops with the portal instructions. Warns if the application is public.
+3. Asks whether the server is dedicated (default) or shared, prints the **invite URL** (`permissions=309237730304` dedicated, `permissions=0` shared; it needs no server ID) and waits until `GET /users/@me/guilds` is not empty. No "identity first" ordering problem on Discord.
+4. The user picks the server (automatic if there is one), the work channel and optionally the status channel from numbered lists of text channels (type 0, by name), and the allowlisted humans: the application's owner (the team owner for a team) is proposed, others are typed as user IDs. Other agents: bot user IDs, Enter for none. Role `worker`, not lead and the owner's username as account label are defaults, not questions. Checks that agents are bots and humans aren't.
+5. Checks the bot's **effective** permissions in both channels (missing ones are errors, extra ones warnings) and whether it can see other channels. Reminds about the portal settings (§6.2).
+6. Asks for the project folder (default `<repo>/sandbox/discord-test`, created after confirmation) and runs `init-project`.
+
+Rerunning keeps an existing `creds.json` and `config.json`; with a config it skips step 3's picking and checks the saved IDs instead.
 
 ---
 

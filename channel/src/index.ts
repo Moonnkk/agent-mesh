@@ -24,7 +24,7 @@ import { acceptHeartbeat, buildHeartbeat, HandoffWatch, StatusCache, summarize, 
 import { createToolHandler, TOOLS, type ToolDeps } from "./tools.ts";
 import { openTransport } from "./transport.ts";
 
-const VERSION = "0.7.1";
+const VERSION = "0.7.2";
 
 const INSTRUCTIONS = [
   'Messages from the team\'s work room arrive as <channel source="mesh" ...> events.',
