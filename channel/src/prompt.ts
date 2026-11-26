@@ -24,14 +24,42 @@ export function ask(question: string, { hidden = false, fallback = "" } = {}): P
 
 export const list = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 
+// "2" → index 1; undefined if it is not a listed number. An empty answer gives `fallback`.
+export function parseChoice(answer: string, count: number, fallback?: number): number | undefined {
+  const a = answer.trim();
+  if (!a) return fallback;
+  const n = /^\d+$/.test(a) ? Number(a) : NaN;
+  return n >= 1 && n <= count ? n - 1 : undefined;
+}
+
+export const formatChoices = (labels: string[]): string => labels.map((l, i) => `  ${i + 1}. ${l}`).join("\n");
+
+// Shows a numbered list and asks until the answer is a listed number. `skippable`: Enter picks nothing.
+// `confirmOnly`: with a single entry, Enter picks it.
+export async function choose(title: string, labels: string[], { skippable = false, confirmOnly = false } = {}): Promise<number | undefined> {
+  console.log(`\n${title}\n${formatChoices(labels)}`);
+  const fallback = skippable ? -1 : confirmOnly && labels.length === 1 ? 0 : undefined;
+  const hint = skippable ? "Number, or Enter to skip: " : fallback === 0 ? "Press Enter to use it: " : `Number (1-${labels.length}): `;
+  for (let tries = 0; tries < 5; tries++) {
+    const index = parseChoice(await ask(hint), labels.length, fallback);
+    if (index === -1) return undefined;
+    if (index !== undefined) return index;
+    console.log(`Type a number from 1 to ${labels.length}.`);
+  }
+  throw new Error("No valid choice given.");
+}
+
 export const homeFlag = () => (process.env.AGENT_MESH_HOME ? ` --home "${paths.home.replaceAll("\\", "/")}"` : "");
 
 // Runs init-project for the folder the user names. Returns false if they skipped it or it failed.
-export async function prepareProject(): Promise<boolean> {
+// With a `defaultFolder`, Enter takes it and "skip" skips.
+export async function prepareProject(defaultFolder?: string): Promise<boolean> {
   if (!process.stdin.isTTY) return false;
   console.log("\nWhich project folder does this agent work in? It gets the channel, statusline, hooks, rules and a start script.");
-  const folder = await ask("Project folder (Enter to skip): ");
-  if (!folder) return false;
+  const folder = defaultFolder
+    ? await ask(`Project folder [${defaultFolder}] ("skip" to skip): `, { fallback: defaultFolder })
+    : await ask("Project folder (Enter to skip): ");
+  if (!folder || folder.toLowerCase() === "skip") return false;
   const projectDir = path.resolve(folder);
   if (!fs.existsSync(projectDir)) {
     if ((await ask(`${projectDir} doesn't exist. Create it? [Y/n]: `)).toLowerCase().startsWith("n")) return false;

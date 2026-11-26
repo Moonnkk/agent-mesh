@@ -1,20 +1,22 @@
 // The Discord path of `npm run setup` (docs/discord.md §7.2). Talks to Discord over REST only.
 //
-// 1. Asks for the bot token (hidden), checks it, reads the bot's IDs, checks the Message Content intent.
-// 2. Writes creds.json and config.json (server, channels, allowlists, role).
-// 3. Checks that allowed agents are bots and allowed humans are not.
-// 4. Prints the invite URL and waits until the bot is in the server.
+// 1. Asks for the bot token (hidden), checks it, reads the bot's IDs, switches the Message Content intent on if it can.
+// 2. Prints the invite URL and waits until the bot is in a server.
+// 3. Lets the user pick server and channels by name; proposes the application's owner as the allowed human.
+// 4. Writes creds.json and config.json (§7.1), checks that allowed agents are bots and allowed humans are not.
 // 5. Checks the bot's effective permissions in both channels, and on a shared server what else it can see.
-// 6. Prepares the project the agent works in (runs init-project).
+// 6. Prepares the project the agent works in (runs init-project), default <repo>/sandbox/discord-test.
 //
 // Safe to run again: existing creds and config are kept.
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { inviteUrl } from "./discord-codec.ts";
 import {
-  buildDiscordConfig, checkBot, checkChannel, classifyProblems, createRest, DiscordApiError, fetchGuildContext, fetchUserKind,
-  INTENT_HELP, otherVisibleChannels, type BotInfo, type GuildContext, type Rest,
+  buildDiscordConfig, checkBot, checkChannel, classifyProblems, createRest, DiscordApiError, ensureMessageContentIntent, fetchGuildContext,
+  fetchUserKind, INTENT_HELP, otherVisibleChannels, quickDefaults, textChannels, waitForGuilds, type BotInfo, type Guild, type GuildContext, type Rest,
 } from "./discord-rest.ts";
-import { ask, homeFlag, list, prepareProject } from "./prompt.ts";
+import { ask, choose, homeFlag, list, prepareProject } from "./prompt.ts";
 import { acquireLock, parseConfig, paths, readJson, writePrivateJson, type Config, type DiscordCreds } from "./state.ts";
 
 async function getBot(): Promise<{ creds: DiscordCreds; rest: Rest; bot: BotInfo }> {
@@ -52,18 +54,42 @@ Check these once, per bot (details in SETUP.md):
     Manage Webhooks and Manage Messages only for admins.`);
 }
 
-async function writeConfig(me: string): Promise<void> {
-  console.log("\nNo config.json yet. A few questions (Discord: Settings → Advanced → Developer Mode on, then right-click → Copy ID):\n");
-  const guildId = await ask("Server (guild) ID: ");
-  const workChannel = await ask("Work channel ID: ");
-  const statusChannel = await ask("Status channel ID (optional, Enter to skip): ");
-  const humans = list(await ask("Humans allowed to wake this agent (comma-separated user IDs): "));
-  const agents = list(await ask("Agents allowed to wake this agent (comma-separated bot user IDs, Enter for none): "));
-  const role = await ask("Role [worker]: ", { fallback: "worker" });
-  const isLead = (await ask("Is this the lead agent? [y/N]: ")).toLowerCase().startsWith("y");
-  const account = await ask("Whose Claude account does this agent run on (label, e.g. your name): ");
-  writePrivateJson(paths.config, buildDiscordConfig({ guildId, workChannel, statusChannel: statusChannel || undefined, humans, agents, role, isLead, account, me }));
-  console.log(`Wrote ${paths.config}.`);
+// Server, channels and people are picked by name; role, lead and account label get defaults (edit config.json to change them).
+async function writeConfig(rest: Rest, bot: BotInfo, guilds: Guild[]): Promise<void> {
+  console.log("\nNo config.json yet. Pick the server and the channels:");
+  let guild = guilds[0];
+  if (guilds.length === 1) console.log(`\nThe bot is in one server: ${guild.name}. Using it.`);
+  else guild = guilds[(await choose("Which server is the mesh in?", guilds.map((g) => g.name)))!];
+
+  const channels = textChannels(await rest.get<any[]>(`/guilds/${guild.id}/channels`));
+  if (!channels.length) throw new Error(`The bot sees no text channel in ${guild.name}. Create one, make sure the bot can view it, and run \`npm run setup\` again.`);
+  const work = channels[(await choose("Which channel is the work channel?", channels.map((c) => `#${c.name}`), { confirmOnly: true }))!];
+  const others = channels.filter((c) => c.id !== work.id);
+  const statusIndex = others.length ? await choose("Status channel (heartbeats and usage; optional):", others.map((c) => `#${c.name}`), { skippable: true }) : undefined;
+  const status = statusIndex === undefined ? undefined : others[statusIndex];
+
+  const humans: string[] = [];
+  if (bot.owner && !(await ask(`\nAllow ${bot.owner.username} (${bot.owner.id}) to wake this agent? [Y/n]: `)).toLowerCase().startsWith("n")) humans.push(bot.owner.id);
+  humans.push(...list(await ask("Other people who may wake it (user IDs, comma-separated, Enter for none): ")));
+  if (!humans.length) throw new Error("Nobody may wake this agent. Run `npm run setup` again and allow at least one person (Discord: Developer Mode, right-click a name, Copy User ID).");
+  const agents = list(await ask("Other agents (bot user IDs, comma-separated, Enter for none): "));
+
+  const defaults = quickDefaults(bot.owner);
+  writePrivateJson(paths.config, buildDiscordConfig({ guildId: guild.id, workChannel: work.id, statusChannel: status?.id, humans, agents, ...defaults, me: bot.userId }));
+  console.log(`Wrote ${paths.config}: #${work.name}${status ? ` and #${status.name}` : ""} in ${guild.name}, role ${defaults.role}, account "${defaults.account}". Edit it to change role, lead or account.`);
+}
+
+// <repo root>/sandbox/discord-test; sandbox/ is gitignored.
+const defaultProjectFolder = () => path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "sandbox", "discord-test");
+
+// Opens the invite page and waits until the bot is in a server. No server ID needed.
+async function waitForFirstGuild(rest: Rest, url: string): Promise<Guild[] | undefined> {
+  console.log(`\nOpen this link, pick your server and confirm:\n\n  ${url}\n`);
+  return waitForGuilds(rest, async () => {
+    if (!process.stdin.isTTY) return false;
+    console.log("\nThe bot is not in any server yet.");
+    return (await ask("Press Enter when the bot has joined, or type 'later' to skip: ")).toLowerCase() !== "later";
+  });
 }
 
 // Returns the problems found; an empty list means all good.
@@ -89,49 +115,69 @@ async function waitForInvite(rest: Rest, guildId: string, url: string): Promise<
   }
 }
 
+const askShared = async () => !(await ask("Is this server only for you and the bots? [Y/n]: ")).toLowerCase().startsWith("n");
+
+// Checks config.json against Discord. Returns true if there is an error (details go into `todo`).
+async function checkSetup(rest: Rest, creds: DiscordCreds, bot: BotInfo, shared: boolean | undefined, todo: string[]): Promise<boolean> {
+  let failed = false;
+  const raw = readJson<Record<string, unknown>>(paths.config);
+  if ((raw.transport ?? "matrix") !== "discord") throw new Error(`${paths.config} is for ${raw.transport ?? "matrix"}, not discord.`);
+  const config = parseConfig(raw);
+  if (!config.guildId) throw new Error(`${paths.config}: "guild_id" is required for Discord.`);
+
+  const problems = await checkAllowlists(rest, config);
+  if (problems.length) throw new Error(`Fix ${paths.config}:\n- ${problems.join("\n- ")}`);
+  console.log("Allowlists: agents are bots, humans are not.");
+
+  shared ??= process.stdin.isTTY ? await askShared() : false;
+  const url = inviteUrl(creds.applicationId, { sharedServer: shared });
+  const joined = await waitForInvite(rest, config.guildId, url);
+  if (!joined) {
+    todo.push(`Invite the bot: ${url}\n   On a shared server, then give it the permissions on the mesh category (SETUP.md). Then run \`npm run setup\` again to check.`);
+    return failed;
+  }
+  const channelIds = [config.workRoom, config.statusRoom].filter(Boolean) as string[];
+  const ctx: GuildContext = await fetchGuildContext(rest, config.guildId, bot.userId);
+  for (const id of channelIds) {
+    const r = await checkChannel(rest, ctx, id);
+    if (r.problem) { console.log(`✗ Channel ${id}: ${r.problem}.`); failed = true; todo.push(`Fix channel ${id}: ${r.problem}.`); }
+    if (r.missing.length && !(r.problem && !r.visible)) { console.log(`✗ Channel ${id}: the bot lacks ${r.missing.join(", ")}.`); failed = true; todo.push(`Give the bot ${r.missing.join(", ")} in channel ${id}.`); }
+    if (r.extra.length) console.log(`⚠ Channel ${id}: the bot has ${r.extra.join(", ")}. Remove it: the agent doesn't need it.`);
+    if (!r.problem && !r.missing.length) console.log(`Channel ${id}: permissions OK${r.extra.length ? ", with the warning above" : ""}.`);
+  }
+  if (shared) {
+    const channels = await rest.get<any[]>(`/guilds/${config.guildId}/channels`);
+    const others = otherVisibleChannels(channels, ctx, channelIds);
+    if (others.length) console.log(`⚠ The bot can also see: ${others.join(", ")}. On a shared server it should see only the mesh channels: deny View Channel for it elsewhere.`);
+    else console.log("The bot can see no other text channel.");
+  }
+  return failed;
+}
+
 export async function setupDiscord(): Promise<void> {
   const release = acquireLock();
   const todo: string[] = [];
   let failed = false;
   try {
     const { creds, rest, bot } = await getBot();
-    if (!bot.intentOk) throw new Error(INTENT_HELP);
+    if (!bot.intentOk) {
+      if (!(await ensureMessageContentIntent(rest, bot.flags))) throw new Error(INTENT_HELP);
+      console.log("Message Content intent: switched on.");
+    }
     if (bot.isPublic) console.log("⚠ This application is a Public Bot: anyone can add it to their servers. Turn Public Bot off (Developer Portal → Bot).");
 
-    if (!fs.existsSync(paths.config)) await writeConfig(bot.userId);
-    const raw = readJson<Record<string, unknown>>(paths.config);
-    if ((raw.transport ?? "matrix") !== "discord") throw new Error(`${paths.config} is for ${raw.transport ?? "matrix"}, not discord.`);
-    const config = parseConfig(raw);
-    if (!config.guildId) throw new Error(`${paths.config}: "guild_id" is required for Discord.`);
-
-    const problems = await checkAllowlists(rest, config);
-    if (problems.length) throw new Error(`Fix ${paths.config}:\n- ${problems.join("\n- ")}`);
-    console.log("Allowlists: agents are bots, humans are not.");
-
-    const shared = process.stdin.isTTY ? (await ask("Is this a shared server (the mesh is one private category)? [y/N]: ")).toLowerCase().startsWith("y") : false;
-    const url = inviteUrl(creds.applicationId, { sharedServer: shared });
-    const joined = await waitForInvite(rest, config.guildId, url);
-    if (!joined) todo.push(`Invite the bot: ${url}\n   On a shared server, then give it the permissions on the mesh category (SETUP.md). Then run \`npm run setup\` again to check.`);
-    else {
-      const channelIds = [config.workRoom, config.statusRoom].filter(Boolean) as string[];
-      const ctx: GuildContext = await fetchGuildContext(rest, config.guildId, bot.userId);
-      for (const id of channelIds) {
-        const r = await checkChannel(rest, ctx, id);
-        if (r.problem) { console.log(`✗ Channel ${id}: ${r.problem}.`); failed = true; todo.push(`Fix channel ${id}: ${r.problem}.`); }
-        if (r.missing.length && !(r.problem && !r.visible)) { console.log(`✗ Channel ${id}: the bot lacks ${r.missing.join(", ")}.`); failed = true; todo.push(`Give the bot ${r.missing.join(", ")} in channel ${id}.`); }
-        if (r.extra.length) console.log(`⚠ Channel ${id}: the bot has ${r.extra.join(", ")}. Remove it: the agent doesn't need it.`);
-        if (!r.problem && !r.missing.length) console.log(`Channel ${id}: permissions OK${r.extra.length ? ", with the warning above" : ""}.`);
-      }
-      if (shared) {
-        const channels = await rest.get<any[]>(`/guilds/${config.guildId}/channels`);
-        const others = otherVisibleChannels(channels, ctx, channelIds);
-        if (others.length) console.log(`⚠ The bot can also see: ${others.join(", ")}. On a shared server it should see only the mesh channels: deny View Channel for it elsewhere.`);
-        else console.log("The bot can see no other text channel.");
-      }
+    let shared: boolean | undefined;
+    if (!fs.existsSync(paths.config)) {
+      shared = process.stdin.isTTY ? await askShared() : false;
+      const url = inviteUrl(creds.applicationId, { sharedServer: shared });
+      const guilds = await waitForFirstGuild(rest, url);
+      if (guilds) await writeConfig(rest, bot, guilds);
+      else todo.push(`Invite the bot: ${url}\n   On a shared server, then give it the permissions on the mesh category (SETUP.md). Then run \`npm run setup\` again.`);
     }
+    if (fs.existsSync(paths.config)) failed = await checkSetup(rest, creds, bot, shared, todo);
 
     portalReminder();
-    const projectReady = await prepareProject();
+    const projectReady = await prepareProject(defaultProjectFolder());
     if (!projectReady) todo.push(`Prepare the agent's project: npm run init-project -- <project folder>${homeFlag()}`);
 
     console.log(todo.length ? "\nSetup done, except for:\n" : "\nSetup done. Start the agent with the command shown above.");
@@ -142,3 +188,4 @@ export async function setupDiscord(): Promise<void> {
   }
   process.exit(failed ? 1 : 0);
 }
+
