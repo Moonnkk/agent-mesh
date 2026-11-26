@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DANGEROUS_PERMISSIONS, DISCORD_PERMISSIONS, inviteUrl, REQUIRED_PERMISSIONS } from "../src/discord-codec.ts";
 import {
-  buildDiscordConfig, checkBot, classifyProblems, computeBasePermissions, computeChannelPermissions, createRest, DiscordApiError,
+  applicationOwner, buildDiscordConfig, checkBot, classifyProblems, ensureMessageContentIntent, quickDefaults, textChannels, waitForGuilds, computeBasePermissions, computeChannelPermissions, createRest, DiscordApiError,
   GATEWAY_MESSAGE_CONTENT, GATEWAY_MESSAGE_CONTENT_LIMITED, messageContentIntentEnabled, otherVisibleChannels, reportChannel,
 } from "../src/discord-rest.ts";
 
@@ -131,11 +131,11 @@ test("invite URL: full permissions on a dedicated server, none on a shared one",
 
 // ---- REST with a fake fetch ---------------------------------------------------------------------
 const TOKEN = "fake-token-never-real.AbCdEf.0123456789012345678901234567";
-type Call = { url: string; auth: string | null };
+type Call = { url: string; auth: string | null; method: string; body?: any; contentType?: string };
 function fakeFetch(answers: { status: number; body?: unknown }[]) {
   const calls: Call[] = [];
   const fn = async (url: any, init: any) => {
-    calls.push({ url: String(url), auth: init?.headers?.Authorization ?? null });
+    calls.push({ url: String(url), auth: init?.headers?.Authorization ?? null, method: init?.method, body: init?.body ? JSON.parse(init.body) : undefined, contentType: init?.headers?.["Content-Type"] });
     const a = answers.shift() ?? { status: 500 };
     return new Response(JSON.stringify(a.body ?? {}), { status: a.status, headers: { "content-type": "application/json" } });
   };
@@ -148,7 +148,7 @@ test("checkBot reads the bot, the application and the intent flags", async () =>
     { status: 200, body: { id: "777777777777777777", flags: GATEWAY_MESSAGE_CONTENT_LIMITED, bot_public: true } },
   ]);
   const bot = await checkBot(createRest({ token: TOKEN, fetch: f.fn }));
-  assert.deepEqual(bot, { userId: BOT, username: "claude-backend", applicationId: "777777777777777777", intentOk: true, isPublic: true });
+  assert.deepEqual(bot, { userId: BOT, username: "claude-backend", applicationId: "777777777777777777", flags: GATEWAY_MESSAGE_CONTENT_LIMITED, intentOk: true, isPublic: true });
   assert.deepEqual(f.calls.map((c) => c.url), ["https://discord.com/api/v10/users/@me", "https://discord.com/api/v10/applications/@me"]);
   assert.equal(f.calls[0].auth, `Bot ${TOKEN}`);
 });
@@ -188,4 +188,94 @@ test("nothing is logged while talking to Discord", async () => {
     Object.assign(console, orig);
   }
   assert.equal(seen.some((l) => l.includes(TOKEN)), false);
+});
+
+// ---- Quick setup ---------------------------------------------------------------------------------
+const APP = "https://discord.com/api/v10/applications/@me";
+
+test("intent: PATCH sends the current flags plus the limited intent, then confirms by reading again", async () => {
+  const f = fakeFetch([{ status: 200, body: {} }, { status: 200, body: { flags: (1 << 5) | GATEWAY_MESSAGE_CONTENT_LIMITED } }]);
+  assert.equal(await ensureMessageContentIntent(createRest({ token: TOKEN, fetch: f.fn }), 1 << 5), true);
+  assert.deepEqual(f.calls.map((c) => [c.method, c.url]), [["PATCH", APP], ["GET", APP]]);
+  assert.deepEqual(f.calls[0].body, { flags: (1 << 5) | GATEWAY_MESSAGE_CONTENT_LIMITED });
+  assert.equal(f.calls[0].contentType, "application/json");
+  assert.equal(f.calls[0].auth, `Bot ${TOKEN}`);
+});
+
+test("intent: a refused PATCH, or a flag that did not stick, gives false", async () => {
+  const refused = fakeFetch([{ status: 400, body: { message: "Invalid Form Body" } }]);
+  assert.equal(await ensureMessageContentIntent(createRest({ token: TOKEN, fetch: refused.fn }), 0), false);
+  const ignored = fakeFetch([{ status: 200, body: {} }, { status: 200, body: { flags: 0 } }]);
+  assert.equal(await ensureMessageContentIntent(createRest({ token: TOKEN, fetch: ignored.fn }), 0), false);
+});
+
+test("intent: already enabled means no request at all", async () => {
+  const f = fakeFetch([]);
+  assert.equal(await ensureMessageContentIntent(createRest({ token: TOKEN, fetch: f.fn }), GATEWAY_MESSAGE_CONTENT), true);
+  assert.equal(f.calls.length, 0);
+});
+
+test("a PATCH error names the method and endpoint and never contains the token", async () => {
+  const f = fakeFetch([{ status: 403, body: { message: "Missing Access" } }]);
+  const err: any = await createRest({ token: TOKEN, fetch: f.fn }).patch("/applications/@me", { flags: 1 }).catch((e) => e);
+  assert.match(err.message, /403 for PATCH \/applications\/@me: Missing Access/);
+  assert.equal(err.message.includes(TOKEN), false);
+  assert.equal(String(err.stack).includes(TOKEN), false);
+});
+
+test("a PATCH waits once on 429 and resends the same body", async () => {
+  const waits: number[] = [];
+  const f = fakeFetch([{ status: 429, body: { retry_after: 2 } }, { status: 200, body: { ok: true } }]);
+  const rest = createRest({ token: TOKEN, fetch: f.fn, sleep: async (ms) => void waits.push(ms) });
+  assert.deepEqual(await rest.patch("/applications/@me", { flags: 7 }), { ok: true });
+  assert.deepEqual(waits, [2000]);
+  assert.deepEqual(f.calls.map((c) => c.body), [{ flags: 7 }, { flags: 7 }]);
+});
+
+test("owner: user-owned and team-owned applications", () => {
+  assert.deepEqual(applicationOwner({ owner: { id: "11", username: "anna" } }), { id: "11", username: "anna" });
+  const team = { owner: { id: "99", username: "team-bot" }, team: { owner_user_id: "22", members: [{ user: { id: "33", username: "ben" } }, { user: { id: "22", username: "carla" } }] } };
+  assert.deepEqual(applicationOwner(team), { id: "22", username: "carla" });
+  assert.equal(applicationOwner({ team: { owner_user_id: "5", members: [] } }), undefined);
+  assert.equal(applicationOwner({}), undefined);
+});
+
+test("checkBot carries the owner", async () => {
+  const f = fakeFetch([
+    { status: 200, body: { id: BOT, username: "b" } },
+    { status: 200, body: { id: "7", flags: 0, owner: { id: "11", username: "anna" } } },
+  ]);
+  const bot = await checkBot(createRest({ token: TOKEN, fetch: f.fn }));
+  assert.deepEqual(bot.owner, { id: "11", username: "anna" });
+  assert.equal(bot.intentOk, false);
+});
+
+test("defaults: worker, not lead, account is the owner's username", () => {
+  assert.deepEqual(quickDefaults({ id: "11", username: "anna" }), { role: "worker", isLead: false, account: "anna" });
+  assert.deepEqual(quickDefaults(), { role: "worker", isLead: false, account: "" });
+});
+
+test("only plain text channels are offered, in server order", () => {
+  const channels = [
+    { id: "1", type: 4, name: "Category", position: 0 },
+    { id: "2", type: 0, name: "work", position: 3 },
+    { id: "3", type: 2, name: "voice", position: 1 },
+    { id: "4", type: 0, name: "status", position: 2 },
+    { id: "5", type: 15, name: "forum", position: 4 },
+  ];
+  assert.deepEqual(textChannels(channels), [{ id: "4", name: "status" }, { id: "2", name: "work" }]);
+});
+
+test("waiting for the bot's first server: asks again until /users/@me/guilds is not empty", async () => {
+  const f = fakeFetch([{ status: 200, body: [] }, { status: 200, body: [] }, { status: 200, body: [{ id: GUILD, name: "Mesh", icon: null }] }]);
+  let asked = 0;
+  const guilds = await waitForGuilds(createRest({ token: TOKEN, fetch: f.fn }), async () => (asked++, true));
+  assert.deepEqual(guilds, [{ id: GUILD, name: "Mesh" }]);
+  assert.equal(asked, 2);
+  assert.equal(f.calls[0].url, "https://discord.com/api/v10/users/@me/guilds");
+});
+
+test("waiting for the bot's first server: giving up returns undefined", async () => {
+  const f = fakeFetch([{ status: 200, body: [] }]);
+  assert.equal(await waitForGuilds(createRest({ token: TOKEN, fetch: f.fn }), async () => false), undefined);
 });
