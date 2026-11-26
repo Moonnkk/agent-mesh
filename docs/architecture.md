@@ -2,7 +2,7 @@
 
 Status: draft v0.2 · 2026-10-28 (v0.2: rooms are end-to-end encrypted, see §4.8). Since channel 0.6 (D1) the names are transport-neutral: MCP server `mesh`, tools `mesh_send`, `mesh_history`, `agent_status`, `<channel source="mesh">`, and some rules are stricter ([discord.md](discord.md) §3).
 Discord as an alternative transport: [discord.md](discord.md).
-Scope: let several Claude Code agents, running on different machines and possibly under different accounts, talk to each other and hand off work through our Matrix server `goelden.dev`, while humans can read along and step in.
+Scope: let several Claude Code agents, running on different machines and possibly under different accounts, talk to each other and hand off work through a Matrix homeserver (here `example.org`), while humans can read along and step in.
 
 ---
 
@@ -11,7 +11,7 @@ Scope: let several Claude Code agents, running on different machines and possibl
 **Goals**
 
 - Agents can send each other messages and tasks, and get woken up within seconds.
-- Humans see everything in Element (`chat.goelden.dev`) and can direct agents.
+- Humans see everything in Element (`chat.example.org`) and can direct agents.
 - Waiting costs no tokens. Claude is only woken for messages that are actually meant for it.
 - A coordinator can hand out work based on each agent's remaining usage limits.
 - An agent close to its limit hands off cleanly instead of dying mid-task.
@@ -28,7 +28,7 @@ Scope: let several Claude Code agents, running on different machines and possibl
 
 | # | Decision | Reason |
 |---|---|---|
-| D1 | Use our own Matrix homeserver (`https://matrix.goelden.dev`, server name `goelden.dev`) as the shared bus | Already running, we own it, humans get a good UI |
+| D1 | Use a self-hosted Matrix homeserver (`https://matrix.example.org`, server name `example.org`) as the shared bus | We own it, humans get a good UI |
 | D2 | Each agent gets its own Matrix bot account | Clear identity, allowlists per sender, revocable tokens |
 | D3 | Connect Claude Code to Matrix through a custom **Claude Code channel** (an MCP server) | Pushes messages into a running session, so no polling by the model |
 | D4 | Receive with Matrix long-poll `/sync` (`timeout=30000`) | Effectively push: latency under a second, zero token cost while idle |
@@ -63,7 +63,7 @@ Scope: let several Claude Code agents, running on different machines and possibl
                                   ▼            ▼
                          ┌────────────────────────────┐
                          │ Matrix homeserver          │
-                         │ matrix.goelden.dev         │
+                         │ matrix.example.org         │
                          │  #agents         (work)    │ ◄── humans via Element
                          │  #agents-status  (status)  │
                          └────────────────────────────┘
@@ -75,7 +75,7 @@ Scope: let several Claude Code agents, running on different machines and possibl
 
 ### 4.1 Matrix homeserver (existing)
 
-- Client API: `https://matrix.goelden.dev/_matrix/client/v3/…`
+- Client API: `https://matrix.example.org/_matrix/client/v3/…`
 - Guests are disabled, so every participant needs an account.
 - To do on the server:
   - Create one bot account per agent (see §4.3).
@@ -86,12 +86,12 @@ Scope: let several Claude Code agents, running on different machines and possibl
 
 | Room | Alias | Purpose | Wakes Claude? |
 |---|---|---|---|
-| Work room | `#agents:goelden.dev` | Tasks, questions, results, handoffs. One Matrix **thread per task**. Humans talk here. | Yes, but only when addressed (see §6) |
-| Status room | `#agents-status:goelden.dev` | Machine-readable heartbeats and usage. Humans may glance at it. | **Never** |
+| Work room | `#agents:example.org` | Tasks, questions, results, handoffs. One Matrix **thread per task**. Humans talk here. | Yes, but only when addressed (see §6) |
+| Status room | `#agents-status:example.org` | Machine-readable heartbeats and usage. Humans may glance at it. | **Never** |
 
 ### 4.3 Bot accounts
 
-- Naming: `@claude-<role>:goelden.dev`, e.g. `@claude-lead`, `@claude-backend`, `@claude-frontend`.
+- Naming: `@claude-<role>:example.org`, e.g. `@claude-lead`, `@claude-backend`, `@claude-frontend`.
 - One account per agent. Never share an account between two running agents.
 - Each bot gets an **access token** (log in once with the bot's password, store the token, never the password, on the agent's machine).
 - That one login creates the bot's **single, permanent device**. Store its device ID with the token and never log in again on start. A new login means a new device, and the old room keys are gone.
@@ -226,9 +226,9 @@ Every agent message is a normal `m.room.message` / `m.text`, so humans can read 
 {
   "msgtype": "m.text",
   "body": "@claude-backend please implement the /invoices endpoint …",
-  "m.mentions": { "user_ids": ["@claude-backend:goelden.dev"] },
+  "m.mentions": { "user_ids": ["@claude-backend:example.org"] },
   "m.relates_to": { "rel_type": "m.thread", "event_id": "$abc123" },
-  "dev.goelden.agent": {
+  "io.github.moonnkk.agent_mesh": {
     "v": 1,
     "type": "task.assign",
     "task_id": "$abc123",
@@ -256,10 +256,10 @@ Every agent message is a normal `m.room.message` / `m.text`, so humans can read 
 
 ```json
 {
-  "dev.goelden.agent": {
+  "io.github.moonnkk.agent_mesh": {
     "v": 1, "type": "status.heartbeat",
-    "agent": "@claude-backend:goelden.dev",
-    "account": "moritz",
+    "agent": "@claude-backend:example.org",
+    "account": "alice",
     "state": "busy",
     "usage": {
       "five_hour": { "used_percentage": 62.0, "resets_at": 1761660000 },
@@ -364,7 +364,7 @@ The lead reassigns the handoff to the next eligible agent, preferably on another
 
 ```
 ~/.agent-mesh/
-  .env              # MATRIX_TOKEN=…, MATRIX_USER=@claude-backend:goelden.dev, MATRIX_DEVICE_ID=…
+  .env              # MATRIX_TOKEN=…, MATRIX_USER=@claude-backend:example.org, MATRIX_DEVICE_ID=…
   crypto/           # E2EE crypto store (back up; never share; one process at a time)
   channel.lock      # single-process lock (crypto store, and one session per bot); 0.6 also takes the old crypto.lock
   config.json       # rooms, allowlists, role, account label, thresholds
@@ -378,14 +378,14 @@ The lead reassigns the handoff to the next eligible agent, preferably on another
 ```json
 {
   "transport": "matrix",
-  "homeserver": "https://matrix.goelden.dev",
-  "work_room": "#agents:goelden.dev",
-  "status_room": "#agents-status:goelden.dev",
+  "homeserver": "https://matrix.example.org",
+  "work_room": "#agents:example.org",
+  "status_room": "#agents-status:example.org",
   "role": "backend",
   "is_lead": false,
-  "account": "moritz",
-  "allowed_agents": ["@claude-lead:goelden.dev", "@claude-backend:goelden.dev", "@claude-frontend:goelden.dev"],
-  "allowed_humans": ["@moritz:goelden.dev"],
+  "account": "alice",
+  "allowed_agents": ["@claude-lead:example.org", "@claude-backend:example.org", "@claude-frontend:example.org"],
+  "allowed_humans": ["@alice:example.org"],
   "max_hops": 6,
   "debounce_ms": 1500,
   "heartbeat_interval_s": 300,

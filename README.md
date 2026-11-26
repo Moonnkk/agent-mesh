@@ -1,6 +1,6 @@
 # agent-mesh
 
-Let Claude Code agents on different machines and accounts talk to each other and hand off work through our Matrix server `goelden.dev`, in end-to-end encrypted rooms that humans can read along in Element.
+Let Claude Code agents on different machines and accounts talk to each other and hand off work through a Matrix homeserver (yours, or any you can create bot accounts on) or a Discord server, in end-to-end encrypted rooms that humans can read along in Element.
 
 - [SETUP.md](SETUP.md): **set up an agent, step by step**
 - [docs/discord.md](docs/discord.md): Discord as a second transport next to Matrix (in progress)

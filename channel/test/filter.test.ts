@@ -5,11 +5,11 @@ import { requireEncrypted } from "../src/transport.ts";
 
 const ctx: FilterContext = {
   kind: "matrix",
-  me: "@claude-backend:goelden.dev",
+  me: "@claude-backend:example.org",
   workRoomId: "!work",
   isLead: false,
-  allowedAgents: new Set(["@claude-lead:goelden.dev"]),
-  allowedHumans: new Set(["@monk:goelden.dev"]),
+  allowedAgents: new Set(["@claude-lead:example.org"]),
+  allowedHumans: new Set(["@alice:example.org"]),
   maxHops: 6,
 };
 
@@ -17,7 +17,7 @@ const ctx: FilterContext = {
 const msg = (over: Partial<Inbound> = {}): Inbound => ({
   roomId: "!work",
   eventId: "$1",
-  sender: "@monk:goelden.dev",
+  sender: "@alice:example.org",
   body: "@claude-backend please look at this",
   ts: 0,
   encrypted: true,
@@ -25,7 +25,7 @@ const msg = (over: Partial<Inbound> = {}): Inbound => ({
   ...over,
 });
 
-const fromAgent = (over: Partial<Inbound> = {}) => msg({ sender: "@claude-lead:goelden.dev", agent: { type: "task.assign", hops: 1 }, ...over });
+const fromAgent = (over: Partial<Inbound> = {}) => msg({ sender: "@claude-lead:example.org", agent: { type: "task.assign", hops: 1 }, ...over });
 
 test("wakes for an allowlisted human mention", () => {
   assert.deepEqual(decide(msg(), ctx), { wake: true, reason: "human mention" });
@@ -48,8 +48,8 @@ test("rule 0 comes from the transport kind: Matrix still drops unencrypted, Disc
 
 test("addressing is only the transport's mentions, never the text", () => {
   assert.equal(decide(msg({ mentions: [] }), ctx).reason, "not addressed to this agent");
-  assert.equal(decide(msg({ mentions: [], body: "hey @claude-backend:goelden.dev" }), ctx).reason, "not addressed to this agent");
-  assert.equal(decide(msg({ mentions: ["@claude-lead:goelden.dev"] }), ctx).reason, "not addressed to this agent");
+  assert.equal(decide(msg({ mentions: [], body: "hey @claude-backend:example.org" }), ctx).reason, "not addressed to this agent");
+  assert.equal(decide(msg({ mentions: ["@claude-lead:example.org"] }), ctx).reason, "not addressed to this agent");
   assert.equal(decide(msg({ body: "no name in the text at all" }), ctx).wake, true);
 });
 

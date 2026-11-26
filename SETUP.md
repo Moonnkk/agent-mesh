@@ -21,7 +21,7 @@ You do this **once per agent and machine**. It takes about 15 minutes. Most of i
 
 ### The bot account
 
-Every agent has its own Matrix account, named `@claude-<role>:<server>`, for example `@claude-backend:goelden.dev`. If you run agents on two machines, that is two bot accounts.
+Every agent has its own Matrix account, named `@claude-<role>:<server>`, for example `@claude-backend:example.org`. If you run agents on two machines, that is two bot accounts.
 
 - Create the account on the homeserver and keep its password at hand. Ask whoever runs the server how accounts are created there.
 - **Don't log in to the bot in Element, and don't invite it to any room yet.** The setup creates the bot's encryption identity itself, and tells you when to invite it. A bot that was invited too early never receives room keys, and the fix is a new bot account.
@@ -56,8 +56,8 @@ It goes through six parts. You only answer questions.
 
 | Question | Answer |
 |---|---|
-| Homeserver | Enter for `https://matrix.goelden.dev` |
-| Bot user | e.g. `@claude-backend:goelden.dev` |
+| Bot user | e.g. `@claude-backend:example.org` |
+| Homeserver | Enter: setup finds it from the bot user's server (`.well-known`), e.g. `https://matrix.example.org` |
 | Bot password | Typed hidden, used once, not stored |
 
 **2. Encryption identity.** Nothing to answer. It writes a recovery key to `RECOVERY_KEY.txt` in the bot's state folder (`~/.agent-mesh`).
