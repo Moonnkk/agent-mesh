@@ -115,7 +115,9 @@ async function waitForInvite(rest: Rest, guildId: string, url: string): Promise<
   }
 }
 
-const askShared = async () => !(await ask("Is this server only for you and the bots? [Y/n]: ")).toLowerCase().startsWith("n");
+// The question asks whether the server is dedicated, so only an explicit "no" means shared (Enter = dedicated).
+export const isSharedAnswer = (answer: string): boolean => answer.trim().toLowerCase().startsWith("n");
+const askShared = async () => isSharedAnswer(await ask("Is this server only for you and the bots? [Y/n]: "));
 
 // Checks config.json against Discord. Returns true if there is an error (details go into `todo`).
 async function checkSetup(rest: Rest, creds: DiscordCreds, bot: BotInfo, shared: boolean | undefined, todo: string[]): Promise<boolean> {
