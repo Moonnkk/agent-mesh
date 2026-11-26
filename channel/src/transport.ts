@@ -10,7 +10,9 @@ export const TRANSPORT_KINDS = ["matrix", "discord"] as const;
 export type TransportKind = (typeof TRANSPORT_KINDS)[number];
 
 export type TransportHandlers = {
-  onMessage(ev: Inbound): void; // normalized; `mentions` is complete (the transport did any text-based matching)
+  // normalized; `mentions` is complete (the transport did any text-based matching). Returns a promise when the
+  // message will reach Claude: it settles once it was delivered (true) or delivering failed (false); never rejects.
+  onMessage(ev: Inbound): void | Promise<boolean>;
   onHeartbeat(hb: Heartbeat, sender: string, receivedAt: number): void; // receivedAt = server timestamp, ms
   onUndecryptable?(items: Undecryptable[]): void; // Matrix only
 };
@@ -33,6 +35,18 @@ export const requireEncrypted = (kind: TransportKind): boolean => kind === "matr
 export const isUserId: Record<TransportKind, (s: string) => boolean> = {
   matrix: (s) => /^@[^:\s]+:\S+$/.test(s),
   discord: (s) => /^\d{17,20}$/.test(s),
+};
+
+// Message (event) IDs, also task IDs: a Discord snowflake, or a Matrix event ID. The Matrix shape leaves out
+// characters no real event ID has but that could break the <channel …> tag (review M3).
+export const isMessageId: Record<TransportKind, (s: unknown) => s is string> = {
+  matrix: (s): s is string => typeof s === "string" && s.length <= 255 && /^\$[^\s"<>&]+$/.test(s),
+  discord: (s): s is string => typeof s === "string" && /^\d{17,20}$/.test(s),
+};
+
+export const MESSAGE_ID_SHAPE: Record<TransportKind, string> = {
+  matrix: "a Matrix event ID ($…)",
+  discord: "a Discord message or thread ID (17-20 digits)",
 };
 
 // For error messages: what a user ID looks like.

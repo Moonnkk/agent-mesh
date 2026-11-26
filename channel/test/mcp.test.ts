@@ -56,7 +56,7 @@ test("pushes only addressed messages, batched", () => {
   assert.equal(received[0].params.meta.count, "2");
   assert.match(received[0].params.content, /@human:example.org: @agent selftest ping/);
   assert.match(received[0].params.content, /@other-agent:example.org: @agent please review/);
-  assert.equal(received[0].params.meta.payload, '{"branch":"task/review"}');
+  assert.equal(received[0].params.meta.payload, "{&quot;branch&quot;:&quot;task/review&quot;}");
   assert.doesNotMatch(received[0].params.content, /task\/review/);
 });
 

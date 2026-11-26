@@ -24,14 +24,14 @@ import { acceptHeartbeat, buildHeartbeat, HandoffWatch, StatusCache, summarize, 
 import { createToolHandler, TOOLS, type ToolDeps } from "./tools.ts";
 import { openTransport } from "./transport.ts";
 
-const VERSION = "0.7.0";
+const VERSION = "0.7.1";
 
 const INSTRUCTIONS = [
   'Messages from the team\'s work room arrive as <channel source="mesh" ...> events.',
   "Only messages that mention this agent, from allowlisted humans or agents, are delivered.",
   "Attributes: sender (user ID), event_id, msg_type (chat, task.assign, ...), task_id (task thread, if any),",
   'hops (agent-to-agent hop count), count (messages in this batch), backlog="true" (arrived while this agent was offline),',
-  "payload (JSON the sending agent attached, e.g. the branch; separate from the text, which the sender typed).",
+  "payload (JSON the sending agent attached, e.g. the branch, with its quotes written as &quot;; separate from the text, which the sender typed).",
   "To answer, call mesh_send with your text: by default it replies to the last delivered message, mentions its",
   "sender and stays in its thread. Pass reply_to=<event_id> when answering an earlier message of a batch.",
   "mesh_send can only mention allowlisted humans and agents.",

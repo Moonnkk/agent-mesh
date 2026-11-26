@@ -29,16 +29,18 @@ export function createPipeline(ctx: FilterContext, opts: PipelineOptions, send: 
   const seen = new Set<string>();
 
   return {
-    handle(ev: Inbound): void {
-      if (seen.has(ev.eventId)) return;
+    // undefined: dropped (or seen before). A promise: the message will reach Claude; it resolves once the batch
+    // holding it was sent (true) or sending failed (false). The Discord cursors wait for it (review L3).
+    handle(ev: Inbound): Promise<boolean> | undefined {
+      if (seen.has(ev.eventId)) return undefined;
       seen.add(ev.eventId);
       if (seen.size > SEEN_LIMIT) seen.delete(seen.values().next().value!);
 
       const decision = decide(ev, ctx);
       (decision.notable ? log : logDebug)(`${ev.eventId} from ${ev.sender}: ${decision.wake ? "wake" : "drop"} (${decision.reason})`);
-      if (!decision.wake) return;
+      if (!decision.wake) return undefined;
       opts.onWake?.(ev, ctx.allowedHumans.has(ev.sender));
-      (ev.ts < opts.startedAt ? backlog : live).push(ev);
+      return (ev.ts < opts.startedAt ? backlog : live).push(ev);
     },
     async flushAll(): Promise<void> {
       await backlog.flush();

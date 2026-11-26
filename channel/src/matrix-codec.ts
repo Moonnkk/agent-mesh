@@ -1,8 +1,10 @@
 // Matrix rendering and parsing (discord.md §3.1): event content ↔ the transport-neutral shapes.
 // Pure functions, so they can be unit-tested without Matrix. matrix.ts does the network part.
 import type { AgentMeta, Inbound } from "./filter.ts";
+import { historyText } from "./format.ts";
 import { encodePayload, type SendRequest } from "./outgoing.ts";
 import type { Heartbeat, UsageWindow } from "./status.ts";
+import { isMessageId } from "./transport.ts";
 
 export const MATRIX_MAX_TEXT = 16_000;
 const AGENT_KEY = "io.github.moonnkk.agent_mesh";
@@ -15,7 +17,7 @@ const localpart = (userId: string) => userId.slice(1).split(":")[0];
 // "@claude-backend" without the pill only shows up in the body, so check that too.
 export function isAddressedTo(ev: Pick<Inbound, "mentions" | "body">, me: string): boolean {
   if (ev.mentions.includes(me)) return true;
-  const pattern = new RegExp(`(^|[^\\w@-])(${escapeRegExp(me)}|@${escapeRegExp(localpart(me))})(?![\\w-])`, "i");
+  const pattern = new RegExp(`(^|[^\\w@-])(${escapeRegExp(me)}|@${escapeRegExp(localpart(me))})(?![\\w-]|\\.[\\w-])`, "i");
   return pattern.test(ev.body);
 }
 
@@ -25,7 +27,6 @@ export function toInbound(roomId: string, event: any, encrypted: boolean, me: st
   const content = event?.content;
   if (event?.type !== "m.room.message" || typeof content?.body !== "string") return null;
   const relates = content["m.relates_to"];
-  const agent = content[AGENT_KEY];
   const mentions: string[] = Array.isArray(content["m.mentions"]?.user_ids) ? content["m.mentions"].user_ids.map(String) : [];
   if (!mentions.includes(me) && isAddressedTo({ mentions, body: content.body }, me)) mentions.push(me);
   return {
@@ -36,9 +37,17 @@ export function toInbound(roomId: string, event: any, encrypted: boolean, me: st
     ts: Number(event.origin_server_ts ?? 0),
     encrypted,
     mentions,
-    threadRoot: relates?.rel_type === "m.thread" ? String(relates.event_id) : undefined,
-    agent: agent && typeof agent === "object" && !Array.isArray(agent) ? (agent as AgentMeta) : undefined,
+    threadRoot: relates?.rel_type === "m.thread" && isMessageId.matrix(relates.event_id) ? relates.event_id : undefined,
+    agent: agentMeta(content[AGENT_KEY]),
   };
+}
+
+// The sender's metadata. A task_id that isn't an event ID is dropped: it would end up in replies and in the <channel> tag (M3, L4).
+function agentMeta(agent: unknown): AgentMeta | undefined {
+  if (!agent || typeof agent !== "object" || Array.isArray(agent)) return undefined;
+  const meta = { ...(agent as AgentMeta) };
+  if (meta.task_id !== undefined && !isMessageId.matrix(meta.task_id)) delete meta.task_id;
+  return meta;
 }
 
 // m.room.message content: readable for humans (pills for mentions), structured for agents (§5).
@@ -100,8 +109,9 @@ export function historyLine(raw: any, ev: any, ctx: HistoryContext): string | nu
   const time = new Date(raw.origin_server_ts ?? 0).toISOString().replace("T", " ").slice(0, 16);
   const sender = String(raw.sender);
   const isAgent = sender === ctx.me || ctx.allowedAgents.has(sender);
-  const label = isAgent || ctx.allowedHumans.has(sender) ? "" : " [not allowlisted]";
-  if (!ev) return `${time} ${sender}${label}: (can't decrypt: sent before this bot joined, or key missing) [${raw.event_id}]`;
+  // The label leads the line, so text can't push it out of sight (review M1).
+  const label = isAgent || ctx.allowedHumans.has(sender) ? "" : "[not allowlisted] ";
+  if (!ev) return historyText(`${label}${time} ${sender}: (can't decrypt: sent before this bot joined, or key missing) [${raw.event_id}]`);
   if (ev.type !== "m.room.message" || typeof ev.content?.body !== "string") return null;
   const agent = ev.content[AGENT_KEY];
   let tag = "";
@@ -109,5 +119,5 @@ export function historyLine(raw: any, ev: any, ctx: HistoryContext): string | nu
     const payload = encodePayload(agent.payload);
     tag = ` [${agent.type ?? "chat"}, hops ${agent.hops ?? "?"}${payload ? `, payload ${payload}` : ""}]`;
   }
-  return `${time} ${sender}${label}${tag}: ${ev.content.body} [${raw.event_id}]`;
+  return historyText(`${label}${time} ${sender}${tag}: ${ev.content.body} [${raw.event_id}]`);
 }

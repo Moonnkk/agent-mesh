@@ -32,6 +32,8 @@ export class CursorStore {
   private readonly file: string;
   private readonly now: () => number;
   private data: Cursors | null = null;
+  private readonly holds = new Set<string>();
+  private waiting: { threadId?: string; messageId: string }[] = [];
 
   constructor(file: string, now: () => number = Date.now) {
     this.file = file;
@@ -51,17 +53,37 @@ export class CursorStore {
     this.save();
   }
 
-  // After a message was accepted. `threadId` is undefined for the work channel itself.
+  // A message on its way to Claude: no cursor moves to it or past it until release(), so a message still in
+  // the debouncer when the process ends is read again by the next catch-up (review L3).
+  hold(messageId: string): void {
+    this.holds.add(messageId);
+  }
+
+  // The held message was delivered: its own advance, and those that waited for it, go through.
+  release(threadId: string | undefined, messageId: string): void {
+    this.holds.delete(messageId);
+    this.advance(threadId, messageId);
+  }
+
+  // After a message was handled. `threadId` is undefined for the work channel itself.
+  // Waits while a message as old or older is held: the high-water mark covers every channel.
   advance(threadId: string | undefined, messageId: string): void {
+    this.waiting.push({ threadId, messageId });
+    let oldestHeld: string | undefined;
+    for (const id of this.holds) if (!oldestHeld || isNewer(oldestHeld, id)) oldestHeld = id;
+    const due = oldestHeld ? this.waiting.filter((w) => isNewer(oldestHeld, w.messageId)) : this.waiting;
+    this.waiting = oldestHeld ? this.waiting.filter((w) => !isNewer(oldestHeld, w.messageId)) : [];
     const d = (this.data ??= { threads: {} });
     let changed = false;
-    if (newestId(d.high, messageId) !== d.high) {
-      d.high = messageId;
-      changed = true;
-    }
-    if (threadId && newestId(d.threads[threadId], messageId) !== d.threads[threadId]) {
-      d.threads[threadId] = messageId;
-      changed = true;
+    for (const { threadId, messageId } of due) {
+      if (newestId(d.high, messageId) !== d.high) {
+        d.high = messageId;
+        changed = true;
+      }
+      if (threadId && newestId(d.threads[threadId], messageId) !== d.threads[threadId]) {
+        d.threads[threadId] = messageId;
+        changed = true;
+      }
     }
     if (changed) this.save();
   }
