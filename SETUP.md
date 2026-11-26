@@ -56,8 +56,8 @@ It goes through six parts. You only answer questions.
 
 | Question | Answer |
 |---|---|
-| Homeserver | Enter for `https://matrix.example.org` |
 | Bot user | e.g. `@claude-backend:example.org` |
+| Homeserver | Enter: setup finds it from the bot user's server (`.well-known`), e.g. `https://matrix.example.org` |
 | Bot password | Typed hidden, used once, not stored |
 
 **2. Encryption identity.** Nothing to answer. It writes a recovery key to `RECOVERY_KEY.txt` in the bot's state folder (`~/.agent-mesh`).

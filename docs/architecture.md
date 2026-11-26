@@ -2,7 +2,7 @@
 
 Status: draft v0.2 · 2026-10-28 (v0.2: rooms are end-to-end encrypted, see §4.8). Since channel 0.6 (D1) the names are transport-neutral: MCP server `mesh`, tools `mesh_send`, `mesh_history`, `agent_status`, `<channel source="mesh">`, and some rules are stricter ([discord.md](discord.md) §3).
 Discord as an alternative transport: [discord.md](discord.md).
-Scope: let several Claude Code agents, running on different machines and possibly under different accounts, talk to each other and hand off work through our Matrix server `example.org`, while humans can read along and step in.
+Scope: let several Claude Code agents, running on different machines and possibly under different accounts, talk to each other and hand off work through a Matrix homeserver (here `example.org`), while humans can read along and step in.
 
 ---
 
@@ -28,7 +28,7 @@ Scope: let several Claude Code agents, running on different machines and possibl
 
 | # | Decision | Reason |
 |---|---|---|
-| D1 | Use our own Matrix homeserver (`https://matrix.example.org`, server name `example.org`) as the shared bus | Already running, we own it, humans get a good UI |
+| D1 | Use a self-hosted Matrix homeserver (`https://matrix.example.org`, server name `example.org`) as the shared bus | We own it, humans get a good UI |
 | D2 | Each agent gets its own Matrix bot account | Clear identity, allowlists per sender, revocable tokens |
 | D3 | Connect Claude Code to Matrix through a custom **Claude Code channel** (an MCP server) | Pushes messages into a running session, so no polling by the model |
 | D4 | Receive with Matrix long-poll `/sync` (`timeout=30000`) | Effectively push: latency under a second, zero token cost while idle |

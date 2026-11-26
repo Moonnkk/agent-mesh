@@ -1,6 +1,6 @@
 # Handoff: where we left off
 
-Last updated: 2026-11-26 (laptop, `C:\Users\<you>\Documents\agent-mesh`). **Everything is merged on `main`** (channel 0.7.1, 183 tests, CI green on Ubuntu and Windows). No open feature branches.
+Last updated: 2026-11-26 (laptop, `C:\Users\<you>\Documents\agent-mesh`). **Everything is merged on `main`** (channel 0.8.0, 201 tests, CI green on Ubuntu and Windows). No open feature branches.
 
 **Picking this up on the PC? Go to [Start here on the PC](#start-here-on-the-pc-live-test-of-m3-m4-and-m5-with-one-bot)** for Matrix, then [Discord live test](#discord-live-test).
 
@@ -69,7 +69,7 @@ git switch main
 git pull
 cd channel
 npm install
-npm test          # expect 183 passing
+npm test          # expect 201 passing
 ```
 
 For an existing test project run `npm run init-project -- ..\sandbox\m5-test --home "$HOME\.agent-mesh-spike-2"` again before step C: it replaces the `matrix` server and permissions with `mesh` and rewrites `start-agent.cmd`. Note any migration warnings it prints.
@@ -142,8 +142,8 @@ Write the results into the status table above.
 
 The repo stays **private** until the build works. Friends get access as collaborators in the meantime. When we go public:
 
-- [ ] Replace `example.org` / `matrix.example.org` / `chat.example.org` with `example.org` everywhere (docs, config examples, spike defaults such as the homeserver prompt in `spikes/e2ee/src/login.cjs`)
-- [ ] Remove personal names from examples (`@alice:example.org`, `"account": "alice"`) and use neutral ones (`@alice:example.org`)
+- [x] Replace our own domain with `example.org` everywhere (0.8.0). Setup no longer has a default homeserver: it asks for the bot user first and finds the homeserver through `.well-known`, so Enter still works. The Matrix metadata key is now `io.github.moonnkk.agent_mesh`: channels before 0.8.0 don't understand it, so update every machine together
+- [x] Personal names in the domain examples replaced with `@alice:example.org` / `"account": "alice"` (other nicknames such as `monk` in tests and this file are still there)
 - [ ] Remove or neutralize the "Context for a Claude session" notes about personal preferences at the end of this file
 - [ ] Add a `LICENSE` (e.g. MIT) and mention it in `README.md`
 - [ ] Scan the full git history for secrets and personal data, not just the latest commit. If anything sensitive was ever committed, rewrite history or start a fresh public repo

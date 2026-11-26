@@ -9,7 +9,7 @@ const ctx: FilterContext = {
   workRoomId: "!work",
   isLead: false,
   allowedAgents: new Set(["@claude-lead:example.org"]),
-  allowedHumans: new Set(["@monk:example.org"]),
+  allowedHumans: new Set(["@alice:example.org"]),
   maxHops: 6,
 };
 
@@ -17,7 +17,7 @@ const ctx: FilterContext = {
 const msg = (over: Partial<Inbound> = {}): Inbound => ({
   roomId: "!work",
   eventId: "$1",
-  sender: "@monk:example.org",
+  sender: "@alice:example.org",
   body: "@claude-backend please look at this",
   ts: 0,
   encrypted: true,

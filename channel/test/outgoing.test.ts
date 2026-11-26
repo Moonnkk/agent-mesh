@@ -8,7 +8,7 @@ import { isUserId } from "../src/transport.ts";
 const inbound = (over: Partial<Inbound> = {}): Inbound => ({
   roomId: "!work",
   eventId: "$in",
-  sender: "@monk:example.org",
+  sender: "@alice:example.org",
   body: "@bot hi",
   ts: 0,
   encrypted: true,
@@ -52,14 +52,14 @@ test("validate rejects bad input", () => {
   assert.match(validate({ text: "x".repeat(16_001) }, matrix) ?? "", /longer than 16000/);
   assert.match(validate({ text: "hi", to: ["monk"] }, matrix) ?? "", /Matrix user IDs like @name:server/);
   assert.match(validate({ text: "hi", type: "rm -rf" }, matrix) ?? "", /type must be/);
-  assert.equal(validate({ text: "hi", to: ["@monk:example.org"], type: "task.result" }, matrix), null);
+  assert.equal(validate({ text: "hi", to: ["@alice:example.org"], type: "task.result" }, matrix), null);
 });
 
 test("validate uses the transport's user IDs and text limit", () => {
   assert.match(validate({ text: "x".repeat(1901) }, discord) ?? "", /longer than 1900 characters\. Shorten it/);
   assert.equal(validate({ text: "x".repeat(1900) }, discord), null);
   assert.equal(validate({ text: "hi", to: ["123456789012345678"] }, discord), null);
-  assert.match(validate({ text: "hi", to: ["@monk:example.org"] }, discord) ?? "", /Discord user IDs/);
+  assert.match(validate({ text: "hi", to: ["@alice:example.org"] }, discord) ?? "", /Discord user IDs/);
   assert.match(validate({ text: "hi", to: ["123456789012345678"] }, matrix) ?? "", /Matrix user IDs/);
   assert.ok(isUserId.discord("12345678901234567") && !isUserId.discord("1234567890123456") && !isUserId.discord("123456789012345678901"));
   assert.ok(isUserId.matrix("@a:b") && !isUserId.matrix("a:b") && !isUserId.matrix("@a b:c"));
@@ -135,8 +135,8 @@ test("payload: a JSON object of at most 1000 characters, on both transports", ()
 });
 
 test("to must be on the allowlists", () => {
-  const allowed = new Set(["@monk:example.org", "@claude-lead:example.org"]);
+  const allowed = new Set(["@alice:example.org", "@claude-lead:example.org"]);
   assert.equal(checkRecipients([], allowed), null);
-  assert.equal(checkRecipients(["@monk:example.org", "@claude-lead:example.org"], allowed), null);
-  assert.equal(checkRecipients(["@monk:example.org", "@ceo:corp.com"], allowed), "to may only name allowlisted humans and agents; not allowlisted: @ceo:corp.com");
+  assert.equal(checkRecipients(["@alice:example.org", "@claude-lead:example.org"], allowed), null);
+  assert.equal(checkRecipients(["@alice:example.org", "@ceo:corp.com"], allowed), "to may only name allowlisted humans and agents; not allowlisted: @ceo:corp.com");
 });

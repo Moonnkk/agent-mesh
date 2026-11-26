@@ -1,6 +1,7 @@
 // Messages that stay undecryptable (architecture §4.8): if the room key hasn't arrived after
 // a minute, report it once in the status room so a human notices. Ciphertext never reaches Claude.
 // Pure logic, so it can be unit-tested without Matrix.
+import { AGENT_KEY } from "./matrix-codec.ts";
 
 export type Undecryptable = { eventId: string; sender: string; room: "work" | "status"; since: number };
 
@@ -48,7 +49,7 @@ export function undecryptableContent(me: string, items: Undecryptable[]): Record
     msgtype: "m.notice",
     body: `${name} can't decrypt ${items.length === 1 ? "a message" : `${items.length} messages`} (no room key after a minute): ${listed.join(", ")}${more}`,
     "m.mentions": {},
-    "io.github.moonnkk.agent_mesh": {
+    [AGENT_KEY]: {
       v: 1,
       type: "status.undecryptable",
       agent: me,
