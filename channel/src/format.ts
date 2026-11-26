@@ -35,7 +35,9 @@ const hopsValue = (h: unknown): string => (typeof h === "number" && Number.isSaf
 
 export function formatBatch(batch: Inbound[], opts: { backlog?: boolean } = {}): ChannelPayload {
   const last = batch[batch.length - 1];
-  const lines = batch.map((ev) => (batch.length === 1 ? ev.body : `${ev.sender}: ${ev.body}`));
+  // In a batch every message starts with its sender. Line breaks inside a message become indented continuations,
+  // so one allowlisted sender can't write a paragraph that looks like another sender's message.
+  const lines = batch.map((ev) => (batch.length === 1 ? ev.body : `${ev.sender}: ${historyText(ev.body)}`));
   const meta: Record<string, string> = {
     room: "work",
     sender: last.sender,
@@ -70,7 +72,7 @@ export function formatBacklogSummary(count: number, latest: Inbound): ChannelPay
   return {
     content:
       `${count} messages addressed to you arrived while this agent was offline. ` +
-      `The latest, from ${latest.sender}: ${latest.body}`,
+      `The latest, from ${latest.sender}: ${historyText(latest.body)}`,
     meta: safeMeta({ room: "work", sender: latest.sender, event_id: latest.eventId, msg_type: "backlog_summary", count: String(count), backlog: "true" }),
   };
 }
