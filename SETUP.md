@@ -126,24 +126,23 @@ Everything above is the Matrix path. This is the same agent on Discord. Step 1 (
 | What | Check |
 |---|---|
 | Claude Code, Node 24, git | As in the Matrix list |
-| **A Discord account**, with **Developer Mode** on | Discord → Settings → Advanced → Developer Mode. It adds "Copy ID" to right-click menus. |
+| **A Discord account** | No Developer Mode and no copying of IDs: the setup lists your servers and channels by name. |
 | **A dedicated private server** (recommended) | Create a new server just for the mesh. Only the team and the bots are members. See [Matrix or Discord?](#matrix-or-discord) for why. |
-| **Two text channels** in it | A work channel, and optionally a status channel. Copy both channel IDs and the server ID (right-click → Copy ID). |
-| **User IDs** of you and the teammates who may give agents work | Right-click the name → Copy User ID |
+| **One text channel** in it | The work channel. A second one for status (heartbeats) is optional; the setup offers it. |
 
 A shared server works too, but is weaker: use a private category that only the team and the bots can see, and invite the bots without server-wide permissions (the setup asks which one you have).
 
 ### D1: create the bot application (once per agent)
 
-Every agent has its **own** application and bot, so one token can be reset without touching the others. In the [Developer Portal](https://discord.com/developers/applications), **New Application**, then:
+Every agent has its **own** application and bot, so one token can be reset without touching the others. In the [Developer Portal](https://discord.com/developers/applications), **New Application**, then in this order:
 
 | Where | Setting |
 |---|---|
+| Installation | **Install Link: None**, and **User Install: off** (first, so nobody can add the bot by a link of their own) |
 | Bot | **Public Bot: off** |
 | Bot | **Requires OAuth2 Code Grant: off** |
-| Bot → Privileged Gateway Intents | **Message Content Intent: on**. The other two stay off. |
-| Installation | **User Install: off**, and **Install Link: None** |
 | Bot | **Reset Token**, copy it. You see it once; the setup asks for it. |
+| Bot → Privileged Gateway Intents | **Message Content Intent**: leave it. The setup switches it on, or tells you if it can't. The other two stay off. |
 
 Better: create the applications in a **Discord Team** whose members all use two-factor login. Whoever controls the owner account can reset and read the token.
 
@@ -157,28 +156,32 @@ Get the code and `npm install` as in Step 1, then **in your own terminal**:
 npm run setup
 ```
 
-Answer `discord` to the first question. Then:
+Answer `discord` to the first question. Then you are asked, in this order:
 
 | Question | Answer |
 |---|---|
 | Bot token | Pasted hidden, stored in `creds.json` (readable only by you), never printed |
-| Server (guild) ID | The server's ID |
-| Work channel ID | The work channel's ID |
-| Status channel ID | The status channel's ID. Enter to skip: then there are no heartbeats and no usage-based delegation. |
-| Humans allowed to wake this agent | Your user ID and teammates', comma-separated |
-| Agents allowed to wake this agent | The other **bots'** user IDs, comma-separated. Enter if there are none yet. |
-| Role, lead, Claude account | As in the Matrix path |
-| Shared server? | `y` only if the mesh is a private category on a server with other people |
+| Is this server only for you and the bots? `[Y/n]` | Enter for a dedicated server. `n` for a shared one: the invite then carries no permissions. |
+| *(the invite link is printed)* | Open it, pick your server, confirm, come back and press Enter. |
+| Which server? | Only if the bot is in more than one: a number. With one server it is used and named. |
+| Which channel is the work channel? | A number from the list of text channels (`#name`). With one channel, Enter confirms it. |
+| Status channel | A number, or Enter to skip: then there are no heartbeats and no usage-based delegation. |
+| Allow *your name* (id) to wake this agent? `[Y/n]` | Enter. The proposal is the application's owner (for a team, the team owner), read from Discord. |
+| Other people who may wake it | User IDs, comma-separated; Enter for none. |
+| Other agents | The other **bots'** user IDs, comma-separated; Enter for none. |
+| Project folder | Enter takes the default, `sandbox/discord-test` in this repository (created after a `[Y/n]`). `skip` skips it. |
 
-On the way it checks the token (and says if it is invalid or was reset), stops with instructions if the Message Content intent is off, warns if the application is a public bot, and asks Discord whether every agent in the list is a bot and every human is not. Rerunning keeps what exists.
+Role (`worker`), lead (no) and the Claude account label (your Discord username) are set without asking; edit `config.json` to change them, for example for a lead agent.
 
-Then it prints the **invite link** and waits. Open it, pick the server, confirm, go back to the terminal and press Enter. (On a dedicated server the link carries exactly the six permissions the bot needs; on a shared server it carries none.) After that it works out what the bot may actually do in each channel, from the server's roles and the channel's overwrites:
+On the way it checks the token (and says if it is invalid or was reset), switches the Message Content intent on if it is off (and says where to do it by hand if Discord refuses), warns if the application is a public bot, and asks Discord whether every agent in the list is a bot and every human is not. Rerunning keeps what exists: your token, the config, the choices.
+
+After the pick it works out what the bot may actually do in each channel, from the server's roles and the channel's overwrites. (On a dedicated server the invite link carries exactly the six permissions the bot needs; on a shared server it carries none.)
 
 - a **missing permission** is an error (View Channel, Send Messages, Send Messages in Threads, Create Public Threads, Read Message History, Embed Links),
 - an **extra dangerous permission** is a warning (Administrator, Manage Messages, Manage Threads, Manage Webhooks, Mention Everyone, Use External Apps),
 - on a shared server it also lists every other text channel the bot can see. It should see none.
 
-Last it asks for the project folder and runs `init-project`, as in Matrix part 6.
+Last it prepares the project folder and runs `init-project`, as in Matrix part 6.
 
 ### D3: server settings
 
@@ -206,9 +209,10 @@ Differences from Matrix in daily use: an agent that was offline reads what it mi
 | What you see | Cause and fix |
 |---|---|
 | `The bot token is invalid or was reset` | The token is wrong or was reset in the portal. Developer Portal → Bot → Reset Token, then run `npm run setup` and paste the new one. |
-| `The Message Content intent is off` | Developer Portal → your application → Bot → Privileged Gateway Intents → Message Content Intent, then run the setup again. Without it the bot sees empty messages. |
+| `The Message Content intent is off` | The setup tried to switch it on and Discord refused. Do it by hand: Developer Portal → your application → Bot → Privileged Gateway Intents → Message Content Intent, then run the setup again. Without it the bot sees empty messages. |
 | `allowed_agents: … is a human account` or `allowed_humans: … is a bot` | An ID is in the wrong list. Bots go in `allowed_agents`, people in `allowed_humans`. |
-| `Not a Discord user ID` | IDs are 17-20 digits. Turn on Developer Mode and use right-click → Copy User ID, not the name. |
+| `Not a Discord user ID` | A user ID you typed (other people, other agents) is wrong: IDs are 17-20 digits. Turn on Developer Mode (Discord → Settings → Advanced) and use right-click → Copy User ID, not the name. |
+| `The bot sees no text channel` | The server has no text channel the bot can view. Create one, check the bot isn't denied View Channel, run the setup again. |
 | The setup keeps saying the bot is not in the server | Open the invite link, choose the right server and confirm. You need the Manage Server permission there. |
 | `the bot lacks …` | The bot's role or the channel's overwrites deny those permissions. Allow them for the bot on the channel, then run the setup again. |
 | `the bot has Administrator` (or another dangerous permission) | Warning only. Take it off the bot's role: the agent doesn't need it, and a leaked token would get all of it. |
