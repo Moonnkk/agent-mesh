@@ -1,24 +1,25 @@
 # Handoff: where we left off
 
-Last updated: 2026-11-10 (fresh clone in `C:\Users\brenn\Documents\agent-mesh`, branches `m4-delegation` and, on top of it, `m5-hardening`).
+Last updated: 2026-11-26 (laptop, `C:\Users\brenn\Documents\agent-mesh`). **Everything is merged on `main`** (channel 0.7.1, 183 tests, CI green on Ubuntu and Windows). No open feature branches.
 
-**Picking this up on the PC? Go to [Start here on the PC](#start-here-on-the-pc-live-test-of-m3-m4-and-m5-with-one-bot).**
-
-**D1 done (2026-11-25, branch `d1-transport-interface`, channel 0.6.0, unit-tested only).** The channel now talks to a transport interface ([channel/src/transport.ts](channel/src/transport.ts)); Matrix is the first implementation, Discord comes in D3 ([docs/discord.md](docs/discord.md)). Names changed: MCP server `mesh`, tools `mesh_send`, `mesh_history`, `agent_status`, start flag `server:mesh`, `<channel source="mesh">`. Stricter rules for Matrix too: agent messages without metadata don't wake anyone, `mesh_send` only addresses allowlisted users and refuses tokens and payloads over 1 000 characters, heartbeats are ordered by server time, malformed allowlist IDs are fatal, the lock is `channel.lock` (plus the old `crypto.lock` for one release), `init-project` adds deny rules for the bot state folder, `creds.json` is restricted to the current user. **For the live test below:** rerun `init-project` for the test project (it migrates the old `matrix` entries), then start with the regenerated start script; everything below uses the new names.
+**Picking this up on the PC? Go to [Start here on the PC](#start-here-on-the-pc-live-test-of-m3-m4-and-m5-with-one-bot)** for Matrix, then [Discord live test](#discord-live-test).
 
 ## TL;DR
 
-The Matrix channel for Claude Code works **two ways, live** ([channel/](channel/README.md), v0.5.0 on `m5-hardening`; the live tests were on v0.3.0). A mention in the encrypted Element room wakes a Claude Code session, and Claude answers in the room with `matrix_send`.
+The channel connects Claude Code agents through **Matrix (end-to-end encrypted) or Discord**, chosen per mesh with `"transport"` in `config.json`. Matrix works two ways **live** (tested in October on channel 0.3.0). **Everything since is unit-tested only**: M3 status and usage, M4 delegation rules, M5 setup and project scaffold, and all of Discord.
 
-**M3 (status and usage) is built and unit-tested, but not live-tested yet.** It covers heartbeats in a status room, the statusline and busy/idle hooks, and the `agent_status` tool. The live test needs a status room.
+What happened on 2026-11-25/26 (lead agent with subagents, PRs #4–#12):
 
-**M4 (delegation) is built on branch `m4-delegation`, also not live-tested.** The rules for the lead and the workers are in [agents/](agents/README.md), with `TASK.md`/`HANDOFF.md` templates and a test plan. The channel got two additions: a `usage_warning` event that starts the handoff, and the lead waking for `task.handoff`. 37 tests ✅, typecheck ✅. Pull request: [Moonnkk/agent-mesh#1](https://github.com/Moonnkk/agent-mesh/pull/1).
+- **Discord design** ([docs/discord.md](docs/discord.md)) written, then reviewed twice by an independent security agent before any code (13 findings, then 4 more, all folded in; §9 maps them).
+- **D1** transport interface and shared hardening (PR #6), **D2** Discord codec (PR #5), **D3** Discord transport on discord.js 14.28.1 (PR #10), **D4** Discord setup and SETUP.md (PR #9).
+- **Final security review of the implementation**: no high findings; 3 medium and 6 low, all fixed in PR #11 (`mesh_history` line forgery, config numbers that disabled the hop and rate limits, unescaped tag values, heartbeat validation, cursors advancing before delivery, tool argument types, and smaller ones) and PR #12 (one sender faking another's paragraph in a batch).
+- Lead's own fixes: `creds.json` was not actually restricted when the channel ran from Git Bash (Git's Unix `whoami`), fixed by calling the System32 tools by full path (PR #7).
 
-**First M5 parts are built on branch `m5-hardening`** (on top of `m4-delegation`), unit-tested only: `npm run init-project` prepares an agent's project, the channel reports messages it can't decrypt to the status room, and GitHub Actions runs the tests on Linux and Windows. 48 tests ✅, typecheck ✅. Pull request: [Moonnkk/agent-mesh#2](https://github.com/Moonnkk/agent-mesh/pull/2), CI green on both systems.
+**Breaking for existing projects:** names changed to MCP server `mesh`, tools `mesh_send`, `mesh_history`, `agent_status`, start flag `server:mesh`. Rerun `npm run init-project -- <project>` (it migrates the old `matrix` entries) and start with the regenerated start script.
 
-**Setup is now one guided run, documented in [SETUP.md](SETUP.md).** `npm run setup` waits for the invite, joins the rooms, checks encryption, and then prepares the agent's project, including a start script. These new parts of `setup.ts` talk to Matrix and are **untested** (no bot on that machine). The first real setup should watch parts 5 and 6 closely.
+**Live tests still needed** (nothing above has run against a real server): Matrix M3–M5 on the PC with claude-test2, then Discord with two bots on a test server. Points only a live test can confirm are listed in the Discord live test section.
 
-**⚠️ No bot state on the machine of the 2026-11-10 session.** `C:\Users\brenn\.agent-mesh-spike-2` (claude-test2) and `sandbox/m1-test/` were not there, so nothing could be live-tested. Either that was a different machine than the PC from October, or the state is gone. If it is gone, claude-test2 can't be recovered by copying: set up a new bot with `npm run setup` (identity first, then invite) and recreate the sandbox project (see "Live testing on the PC").
+**⚠️ No Matrix bot state on the laptop.** `C:\Users\brenn\.agent-mesh-spike-2` (claude-test2) only exists on the PC. Never copy it; the laptop needs its own bot.
 
 Background:
 - The E2EE spike passes on Windows, including key backup ([spikes/e2ee/README.md](spikes/e2ee/README.md)).
@@ -35,12 +36,13 @@ Background:
 | M1 channel (one-way) | ✅ Done 2026-10-29. Code in [channel/](channel/README.md): filter, debounce, backlog, setup, inspect. 11 tests ✅, typecheck ✅. Live via `npm run inspect` ✅ (Element mentions as text and as pill delivered, chatter dropped). **In Claude Code 2.1.302** (`--dangerously-load-development-channels server:matrix`) ✅: Jakob's mention reached the session and Claude answered within ~1 s |
 | M2 channel (two-way) | ✅ Done 2026-10-29. `matrix_send` (default reply to the last delivered message: mention, thread, hops) and `room_history`, rate limit 10/min. 22 tests ✅. Live in Claude Code: a mention from Element was answered in Element ("Paris."), as a reply with mention and hops 1. Threads and `room_history` are unit-tested, not yet tried live |
 | M3 status and usage | 🟡 Built 2026-10-29, **live test pending**. `statusline.ts` → `usage.json`, `hook-state.ts` → `state.json`, heartbeat publisher (start / on change / every 5 min / offline on exit), status room cache (only accepts heartbeats from the agent itself and `allowed_agents`), `agent_status` tool with account pools and §7.2 rules. 34 tests ✅, typecheck ✅. Test project `sandbox/m1-test/.claude/settings.json` already has the statusline, hooks and permission |
-| M4 delegation | 🟡 Built 2026-11-10 on branch `m4-delegation`, **live test pending** (needs two bots on two accounts). [agents/agent.md](agents/agent.md) (task flow, handoff rule §7.3), [agents/lead.md](agents/lead.md) (scheduling rule §7.2, reassigning, review), templates, test plan in [agents/README.md](agents/README.md). Channel v0.4.0: `usage_warning` event once per 5-hour window at `handoff_at_pct` (default 90), lead wakes for `task.handoff`. 37 tests ✅, typecheck ✅ |
-| D1 transport interface | 🟡 Built 2026-11-25 on branch `d1-transport-interface`, unit-tested only, **live test pending** (with the M3–M5 test below). Channel v0.6.0: [docs/discord.md](docs/discord.md) §3 complete: `transport.ts`, Matrix behind the interface (`matrix.ts` + `matrix-codec.ts`), renames to `mesh` with `init-project` migration, fail-closed hop rule, `to` allowlist, payload cap and meta attribute, token refusal, heartbeat sender check and server-time ordering, config/creds transport checks, `channel.lock`, deny rules, `icacls`/`chmod 600`. 120 tests ✅ (with the D2 codec tests), typecheck ✅ |
-| D2 Discord codec | ✅ Merged. Pure functions in [channel/src/discord-codec.ts](channel/src/discord-codec.ts) (receive rules, metadata embed, `renderDiscord`, heartbeat embed, permission and invite helpers), unit-tested |
-| D3 Discord transport | 🟡 In a separate PR (`discord.ts`, `index.ts`, discord.js). Not part of this branch; **live test pending** |
-| D4 Discord setup and docs | 🟡 Built 2026-11-25 on branch `d4-discord-setup`, unit-tested only, **live test pending**. `npm run setup` asks `matrix` or `discord` (or reads `config.json`); the Discord path ([setup-discord.ts](channel/src/setup-discord.ts), pure logic and REST client in [discord-rest.ts](channel/src/discord-rest.ts), no discord.js) checks the token, the Message Content intent and the allowlists (bot or human), prints the invite link, and computes the bot's effective permissions per channel. [SETUP.md](SETUP.md) has the Discord path. 136 tests ✅ (16 new), typecheck ✅ |
-| M5 hardening | 🟡 Started 2026-11-10 on branch `m5-hardening`, unit-tested only. Channel v0.5.0: `npm run init-project -- <folder>` writes `.mcp.json`, `.claude/settings.local.json` and `CLAUDE.local.md` for an agent's project (merges, safe to rerun); undecryptable messages are reported once to the status room after a minute (§4.8); CI on Linux and Windows ([.github/workflows/ci.yml](.github/workflows/ci.yml)); `setup` waits for the invite and runs `init-project`, which also writes a start script; user guide in [SETUP.md](SETUP.md). 48 tests ✅. Already there from M1–M2: backlog summary, send rate limit. Still open: human-only permission relay (if we want it, open question 3), reconnect/backoff review, trust check for sender devices (§9, needs a live bot to see what the SDK reports), 24 h run |
+| M4 delegation | 🟡 Merged (PRs #1, #3), **live test pending** (needs two bots on two accounts). [agents/agent.md](agents/agent.md) (task flow, handoff rule §7.3), [agents/lead.md](agents/lead.md) (scheduling §7.2, reassigning, review), templates, test plan in [agents/README.md](agents/README.md). `usage_warning` event at `handoff_at_pct`, lead wakes for `task.handoff` |
+| D1 transport interface | 🟡 Merged (PR #6), **live test pending**. [docs/discord.md](docs/discord.md) §3: `transport.ts`, Matrix behind it (`matrix.ts`, `matrix-codec.ts`), renames to `mesh` with `init-project` migration, fail-closed hop rule, `to` allowlist, payload cap and meta attribute, token refusal, heartbeat sender check, config/creds checks, `channel.lock`, deny rules, `icacls`/`chmod 600` |
+| D2 Discord codec | 🟡 Merged (PR #5), unit-tested. [discord-codec.ts](channel/src/discord-codec.ts): receive rules, metadata embed, rendering, heartbeat embed, permissions, history lines |
+| D3 Discord transport | 🟡 Merged (PR #10), **live test pending**. [discord.ts](channel/src/discord.ts) on discord.js 14.28.1: gateway, start checks, `task_id` scoping, thread creation, catch-up with cursors ([discord-cursors.ts](channel/src/discord-cursors.ts)), heartbeat backfill, history |
+| Final security review | ✅ 2026-11-26: no high findings; 3 medium and 6 low fixed in PRs #11 and #12. Only a live test can confirm L1 (catch-up after reconnect) and L5 (deny rules vs. lowercased paths, 8.3 names, junctions, Grep) |
+| D4 Discord setup and docs | 🟡 Merged (PR #9), **live test pending**. `npm run setup` asks the transport; Discord path in [setup-discord.ts](channel/src/setup-discord.ts) and [discord-rest.ts](channel/src/discord-rest.ts) (token, intent, allowlists, invite link, effective permissions). [SETUP.md](SETUP.md) has the Discord path |
+| M5 hardening | 🟡 Partly merged (PRs #2, #3, #11, #12), unit-tested only. `init-project`, undecryptable report, CI on Ubuntu and Windows, guided setup, plus the final security review fixes (channel 0.7.1, 183 tests). Still open: human-only permission relay (open question 3), sender device trust check on Matrix (§9), 24 h run |
 
 ## Decisions made so far
 
@@ -57,22 +59,20 @@ Background:
 
 This is the next thing to do. It needs the machine that has claude-test2's state: `C:\Users\brenn\.agent-mesh-spike-2` must exist. If it doesn't, read the ⚠️ note in the TL;DR first.
 
-Nothing is merged yet. `main` is still the state that was live-tested in October (channel 0.3.0). Both pull requests wait for this test:
-
-- [Moonnkk/agent-mesh#1](https://github.com/Moonnkk/agent-mesh/pull/1): `m4-delegation` → `main`
-- [Moonnkk/agent-mesh#2](https://github.com/Moonnkk/agent-mesh/pull/2): `m5-hardening` → `m4-delegation`. CI passed on 2026-11-10, on Ubuntu and Windows.
+Everything is merged on `main`, but only the October state (channel 0.3.0) was ever live-tested. This test covers what came since, on the Matrix side.
 
 **A. Get the code.** In the PC's existing checkout (the one `sandbox/m1-test/.mcp.json` points to):
 
 ```bash
 git fetch origin
-git switch m5-hardening
+git switch main
+git pull
 cd channel
 npm install
-npm test          # expect 48 passing (120 on main after D1)
+npm test          # expect 183 passing
 ```
 
-After D1 (channel 0.6.0) is merged, use `main` instead, and for an existing test project run `npm run init-project -- ..\sandbox\m5-test --home "$HOME\.agent-mesh-spike-2"` again before step C: it replaces the `matrix` server and permissions with `mesh` and rewrites `start-agent.cmd`. Note any migration warnings it prints.
+For an existing test project run `npm run init-project -- ..\sandbox\m5-test --home "$HOME\.agent-mesh-spike-2"` again before step C: it replaces the `matrix` server and permissions with `mesh` and rewrites `start-agent.cmd`. Note any migration warnings it prints.
 
 Make sure no Claude Code session with the bot is still running (`/exit`): it holds the bot's key store.
 
@@ -101,8 +101,7 @@ Make sure no Claude Code session with the bot is still running (`/exit`): it hol
 
 **F. Afterwards.**
 
-- Fix what broke on `m5-hardening`, push, and note the results in this file (status table and TL;DR).
-- If it all works: merge pull request 1 into `main`, retarget pull request 2 to `main`, merge it.
+- Fix what broke on a new branch, open a PR, and note the results in this file (status table and TL;DR).
 - Not testable with one bot: the delegation rules themselves (step 6 below) and the undecryptable report. If a "can't decrypt a message" notice ever shows up in the status room, that is the report working; note it here.
 
 ## Discord live test
