@@ -240,7 +240,13 @@ function tempCursorFile(content?: unknown): string {
 }
 
 async function setup(
-  opts: { prepare?: (c: FakeClient) => void; cursors?: unknown; noCursorFile?: boolean; start?: boolean } = {},
+  opts: {
+    prepare?: (c: FakeClient) => void;
+    cursors?: unknown;
+    noCursorFile?: boolean;
+    start?: boolean;
+    delivery?: (ev: Inbound) => Promise<boolean> | undefined; // what the pipeline would return
+  } = {},
 ): Promise<Setup> {
   let client!: FakeClient;
   const cursorFile = tempCursorFile(opts.noCursorFile ? undefined : (opts.cursors ?? { v: 1, high: id(10 * HOUR), threads: {} }));
@@ -258,7 +264,13 @@ async function setup(
   const messages: Inbound[] = [];
   const heartbeats: Setup["heartbeats"] = [];
   if (opts.start !== false) {
-    await transport.start({ onMessage: (ev) => messages.push(ev), onHeartbeat: (hb, sender, receivedAt) => heartbeats.push({ hb, sender, receivedAt }) });
+    await transport.start({
+      onMessage: (ev) => {
+        messages.push(ev);
+        return opts.delivery?.(ev);
+      },
+      onHeartbeat: (hb, sender, receivedAt) => heartbeats.push({ hb, sender, receivedAt }),
+    });
   }
   return { client, transport, messages, heartbeats, fatals, cursorFile };
 }
@@ -432,7 +444,7 @@ test("messages that arrive during the start checks wait for start() and are not 
     },
   });
   const got: Inbound[] = [];
-  await s.transport.start({ onMessage: (ev) => got.push(ev), onHeartbeat: () => {} });
+  await s.transport.start({ onMessage: (ev) => void got.push(ev), onHeartbeat: () => {} });
   assert.deepEqual(got.map((e) => e.eventId), [early.id]);
 });
 
@@ -669,6 +681,53 @@ test("a re-identify (READY after the first) triggers catch-up, a resume doesn't"
   assert.deepEqual(s.messages.map((m) => m.eventId), [missed.id]);
 });
 
+test("backstop: every reconnect triggers a catch-up, whether it ends in RESUMED or READY (review L1)", async () => {
+  const s = await setup();
+  const first = s.client.work.add({ author: HUMAN, content: "@claude-backend missed 1", id: id(60_000) });
+  s.client.emit("shardReconnecting", 0);
+  s.client.emit("shardResume", 0, 0);
+  await settle();
+  assert.deepEqual(s.messages.map((m) => m.eventId), [first.id]);
+
+  // A later plain RESUMED (no reconnect before it) still doesn't read the channels.
+  const fetches = s.client.work.fetches.length;
+  s.client.emit("shardResume", 0, 0);
+  await settle();
+  assert.equal(s.client.work.fetches.length, fetches);
+
+  const second = s.client.work.add({ author: HUMAN, content: "@claude-backend missed 2", id: id(30_000) });
+  s.client.emit("shardReconnecting", 0);
+  s.client.emit("shardReady", 0);
+  await settle();
+  assert.deepEqual(s.messages.map((m) => m.eventId), [first.id, second.id]); // once each
+});
+
+test("the cursor only passes a message that wakes Claude once it was delivered; drops wait behind it (review L3)", async () => {
+  const pending = new Map<string, (ok: boolean) => void>();
+  const s = await setup({
+    delivery: (ev) => (ev.body.includes("@claude-backend") ? new Promise<boolean>((r) => pending.set(ev.eventId, r)) : undefined),
+  });
+  const before = readCursors(s.cursorFile).high;
+  const wake = s.client.work.add({ author: HUMAN, content: "@claude-backend do it", id: id(3000) });
+  s.client.emit("messageCreate", wake);
+  const chatter = s.client.work.add({ author: HUMAN, content: "unrelated chatter", id: id(2000) });
+  s.client.emit("messageCreate", chatter);
+  await settle();
+  assert.equal(readCursors(s.cursorFile).high, before, "a crash now replays the pending message");
+
+  pending.get(wake.id)!(true);
+  await settle();
+  assert.equal(readCursors(s.cursorFile).high, chatter.id);
+
+  // Delivery failed: the cursor stays before the message, so a restart reads it again.
+  const lost = s.client.work.add({ author: HUMAN, content: "@claude-backend again", id: id(1000) });
+  s.client.emit("messageCreate", lost);
+  await settle();
+  pending.get(lost.id)!(false);
+  await settle();
+  assert.equal(readCursors(s.cursorFile).high, chatter.id);
+});
+
 // ---- History ------------------------------------------------------------------------------------
 
 test("history: oldest first, labels and display names only for allowlisted senders", async () => {
@@ -680,7 +739,7 @@ test("history: oldest first, labels and display names only for allowlisted sende
   const out = (await s.transport.history({ limit: 10 })).split("\n");
   assert.equal(out.length, 3);
   assert.match(out[0], new RegExp(`${HUMAN} \\(Name 800\\): first`));
-  assert.match(out[1], new RegExp(`${STRANGER} \\[not allowlisted\\]: spam`));
+  assert.match(out[1], new RegExp(`^\\[not allowlisted\\] .* ${STRANGER}: spam`));
   assert.doesNotMatch(out[1], /Name 777/);
   assert.match(out[2], /\[task\.result, hops 2\]: agent/);
   assert.deepEqual(s.client.work.fetches.at(-1), { limit: 10 });

@@ -1,6 +1,6 @@
 {
   "name": "matrix-channel",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "description": "Claude Code channel that connects an agent to its team's chat: end-to-end encrypted Matrix rooms or a Discord server (agent-mesh)",
   "type": "module",

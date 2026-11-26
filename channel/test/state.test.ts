@@ -30,6 +30,31 @@ test("config: every allowlisted ID must be a user ID of the transport (§3.2)", 
   assert.throws(() => parseConfig({}), /"work_room" is required/);
 });
 
+test("config: limits must be whole numbers in range; a bad one is fatal, a missing one keeps its default (review M2)", () => {
+  const d = parseConfig(base);
+  assert.deepEqual([d.maxHops, d.sendRatePerMin, d.debounceMs, d.maxBacklog, d.heartbeatIntervalS, d.handoffAtPct], [6, 10, 1500, 10, 300, 90]);
+  const ranges: [string, number, number][] = [
+    ["max_hops", 1, 20],
+    ["send_rate_per_min", 1, 120],
+    ["debounce_ms", 0, 60_000],
+    ["max_backlog", 1, 1000],
+    ["heartbeat_interval_s", 30, 3600],
+    ["handoff_at_pct", 1, 1000],
+  ];
+  for (const [key, min, max] of ranges) {
+    assert.doesNotThrow(() => parseConfig({ ...base, [key]: min }), key);
+    assert.doesNotThrow(() => parseConfig({ ...base, [key]: max }), key);
+    for (const bad of ["six", "6", null, true, [], {}, 2.5, Number.NaN, min - 1, max + 1]) {
+      assert.throws(
+        () => parseConfig({ ...base, [key]: bad }),
+        (e: Error) => e.message.includes(`"${key}" must be a whole number from ${min} to ${max}, not ${JSON.stringify(bad)}`),
+        `${key}=${JSON.stringify(bad)}`,
+      );
+    }
+  }
+  assert.equal(parseConfig({ ...base, handoff_at_pct: 101 }).handoffAtPct, 101); // above 100 turns the warning off
+});
+
 test("creds: transport defaults to matrix and must match config.json", () => {
   const matrix = { homeserverUrl: "https://m", userId: "@b:x", deviceId: "D", accessToken: "tok" };
   assert.equal(credsSecret(checkCreds(matrix, "matrix")), "tok");

@@ -47,6 +47,9 @@ export function buildHeartbeat(a: {
   currentTask?: string;
   now?: number;
 }): Heartbeat {
+  const now = a.now ?? Date.now();
+  // The local files are only as good as the last statusline run: leave out what the others would reject (validHeartbeat).
+  const window = (w: unknown) => (validWindow(w, now) ? w : undefined);
   return {
     v: 1,
     type: "status.heartbeat",
@@ -54,19 +57,59 @@ export function buildHeartbeat(a: {
     account: a.account,
     role: a.role,
     is_lead: a.isLead,
-    state: a.state?.state ?? "unknown",
-    usage: { five_hour: a.usage?.five_hour, seven_day: a.usage?.seven_day },
-    usage_ts: a.usage?.ts,
+    state: typeof a.state?.state === "string" ? a.state.state : "unknown",
+    usage: { five_hour: window(a.usage?.five_hour), seven_day: window(a.usage?.seven_day) },
+    usage_ts: finite(a.usage?.ts) ? a.usage.ts : undefined,
     current_task: a.currentTask,
     channel_version: a.version,
-    sent_ts: a.now ?? Date.now(),
+    sent_ts: now,
   };
 }
 
+const MAX_TEXT_FIELD = 100;
+const MAX_ID_FIELD = 255; // agent and current_task are user/message IDs (Matrix allows 255)
+const RESETS_WITHIN_S = 30 * 24 * 3600;
+
+const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const CONTROL = new RegExp("[\x00-\x1f\x7f\x85" + String.fromCharCode(0x2028, 0x2029) + "]");
+const shortText = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max && !CONTROL.test(v);
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+// A usage window as agent_status can show it: a percentage and a reset time near now (epoch seconds).
+export function validWindow(w: unknown, nowMs: number): w is UsageWindow {
+  if (!isObject(w)) return false;
+  const p = w.used_percentage;
+  const r = w.resets_at;
+  return finite(p) && p >= 0 && p <= 100 && finite(r) && Math.abs(r - nowMs / 1000) <= RESETS_WITHIN_S;
+}
+
+// The shape of a received heartbeat, checked once for every transport (review L2). A field that agent_status
+// would choke on (a string resets_at, a year-275760 date, a multi-line state) rejects the whole heartbeat.
+export function validHeartbeat(hb: unknown, nowMs: number = Date.now()): hb is Heartbeat {
+  if (!isObject(hb) || !isObject(hb.usage)) return false;
+  const u = hb.usage;
+  return (
+    hb.type === "status.heartbeat" &&
+    shortText(hb.agent, MAX_ID_FIELD) &&
+    hb.agent !== "" &&
+    shortText(hb.account, MAX_TEXT_FIELD) &&
+    shortText(hb.role, MAX_TEXT_FIELD) &&
+    shortText(hb.state, MAX_TEXT_FIELD) &&
+    shortText(hb.channel_version, MAX_TEXT_FIELD) &&
+    typeof hb.is_lead === "boolean" &&
+    finite(hb.sent_ts) &&
+    (hb.usage_ts === undefined || finite(hb.usage_ts)) &&
+    (hb.current_task === undefined || shortText(hb.current_task, MAX_ID_FIELD)) &&
+    (u.five_hour === undefined || validWindow(u.five_hour, nowMs)) &&
+    (u.seven_day === undefined || validWindow(u.seven_day, nowMs))
+  );
+}
+
 // Only accept a heartbeat for the agent that actually sent it (no spoofing someone else's status),
-// and only from this bot or an allowlisted agent (discord.md §3.1, review F4). Same rule on every transport.
-export function acceptHeartbeat(hb: Heartbeat, sender: string, me: string, allowedAgents: ReadonlySet<string>): boolean {
-  return hb.agent === sender && (sender === me || allowedAgents.has(sender));
+// and only from this bot or an allowlisted agent (discord.md §3.1, review F4), and only if it is well-formed.
+// Same rule on every transport.
+export function acceptHeartbeat(hb: Heartbeat, sender: string, me: string, allowedAgents: ReadonlySet<string>, nowMs: number = Date.now()): boolean {
+  return validHeartbeat(hb, nowMs) && hb.agent === sender && (sender === me || allowedAgents.has(sender));
 }
 
 // Keeps the newest heartbeat per agent, ordered by receivedAt (server time), never by the sender-controlled sent_ts.
@@ -105,21 +148,26 @@ export type AgentView = {
   currentTask?: string;
 };
 
+// Defensive: our own entry is built from local files, not checked by validHeartbeat (review L2).
 export function view(e: { hb: Heartbeat; receivedAt: number }, nowMs: number, heartbeatIntervalMs: number): AgentView {
   const hb = e.hb;
+  const usage = isObject(hb.usage) ? hb.usage : {};
+  const five = isObject(usage.five_hour) ? (usage.five_hour as UsageWindow) : undefined;
+  const seven = isObject(usage.seven_day) ? (usage.seven_day as UsageWindow) : undefined;
+  const text = (v: unknown) => (typeof v === "string" ? v : v === undefined ? "" : String(v));
   return {
-    agent: hb.agent,
-    account: hb.account,
-    role: hb.role,
-    isLead: hb.is_lead,
-    state: hb.state,
+    agent: text(hb.agent),
+    account: text(hb.account),
+    role: text(hb.role),
+    isLead: hb.is_lead === true,
+    state: text(hb.state),
     online: nowMs - e.receivedAt <= heartbeatIntervalMs * 2.5,
-    fiveHour: effectivePct(hb.usage.five_hour, nowMs),
-    sevenDay: effectivePct(hb.usage.seven_day, nowMs),
-    resetsAt: hb.usage.five_hour?.resets_at,
-    usageStale: !hb.usage_ts || nowMs - hb.usage_ts > STALE_USAGE_MS,
+    fiveHour: effectivePct(five, nowMs),
+    sevenDay: effectivePct(seven, nowMs),
+    resetsAt: five?.resets_at,
+    usageStale: !finite(hb.usage_ts) || nowMs - hb.usage_ts > STALE_USAGE_MS,
     lastSeenMin: Math.round((nowMs - e.receivedAt) / 60000),
-    currentTask: hb.current_task,
+    currentTask: hb.current_task === undefined ? undefined : text(hb.current_task),
   };
 }
 
@@ -148,9 +196,18 @@ export function pools(views: AgentView[]): PoolView[] {
 
 export function summarize(entries: { hb: Heartbeat; receivedAt: number }[], nowMs: number, heartbeatIntervalMs: number): string {
   if (!entries.length) return "No agent status yet (no heartbeats received).";
-  const views = entries.map((e) => view(e, nowMs, heartbeatIntervalMs)).sort((a, b) => a.agent.localeCompare(b.agent));
-  const fmt = (x: number | undefined) => (x === undefined ? "?" : `${Math.round(x)}%`);
-  const time = (s: number | undefined) => (s ? new Date(s * 1000).toISOString().slice(11, 16) + " UTC" : "?");
+  const views: AgentView[] = [];
+  for (const e of entries) {
+    try {
+      views.push(view(e, nowMs, heartbeatIntervalMs));
+    } catch {} // one broken entry must not take agent_status down
+  }
+  views.sort((a, b) => a.agent.localeCompare(b.agent));
+  const fmt = (x: number | undefined) => (finite(x) ? `${Math.round(x)}%` : "?");
+  const time = (s: number | undefined) => {
+    const d = new Date(finite(s) ? s * 1000 : NaN);
+    return Number.isNaN(d.getTime()) ? "?" : d.toISOString().slice(11, 16) + " UTC";
+  };
   const agentLines = views.map(
     (v) =>
       `- ${v.agent} [${v.role}${v.isLead ? ", lead" : ""}, account ${v.account || "?"}]: ${v.online ? v.state : "offline"}, ` +

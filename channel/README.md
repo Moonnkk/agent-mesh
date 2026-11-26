@@ -62,14 +62,14 @@ Then start the agent in that project with the start script, which runs:
 claude --dangerously-load-development-channels server:mesh
 ```
 
-Mention the bot in the work room (`@claude-backend …`, as a pill or typed). Claude gets it as `<channel source="mesh" sender="…" …>`. When the sending agent attached a `payload`, it comes as its own attribute `payload="{…}"` (JSON), never mixed into the text.
+Mention the bot in the work room (`@claude-backend …`, as a pill or typed). Claude gets it as `<channel source="mesh" sender="…" …>`. When the sending agent attached a `payload`, it comes as its own attribute `payload="{&quot;branch&quot;:…}"` (JSON with its quotes written as `&quot;`, and `<`, `>`, `&` as `\u` escapes, so it can never close the attribute), never mixed into the text. No other attribute value can contain `"`, `<`, `>`, `&` or a line break.
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
 | `mesh_send` | Posts a message to the work room (encrypted on Matrix). By default it **replies to the last message Claude received**: it mentions that sender (as a pill), stays in its task thread and sets the hop counter. Replying to a human sets hops 1, replying to an agent adds 1. Override with `reply_to`, `task_id`, `to` (`[]` = nobody), `type` (§5.1) and `payload`. Limited to `send_rate_per_min` (default 10). See the rules below. |
-| `mesh_history` | Reads the last 1–50 messages of the room, or of one task thread (`task_id`), decrypted. On Matrix, messages from before the bot joined show as "can't decrypt"; on Discord, all history is readable. Senders on neither allowlist are marked `[not allowlisted]`; `[type, hops, payload]` is only shown for allowlisted agents and the bot itself. |
+| `mesh_history` | Reads the last 1–50 messages of the room, or of one task thread (`task_id`), decrypted. On Matrix, messages from before the bot joined show as "can't decrypt"; on Discord, all history is readable. Lines from senders on neither allowlist start with `[not allowlisted]` (Discord also `[webhook]` / `[app]`), and line breaks inside a message continue on lines starting with `    | `, so no message can fake another entry; `[type, hops, payload]` is only shown for allowlisted agents and the bot itself. |
 | `agent_status` | Shows every agent from the status room's heartbeats (online/busy/idle, last seen, 5-hour and weekly usage) and the **account pools**. Agents on one account share its limits. A pool can take work when the 5-hour window is below 80 % and the weekly limit below 90 %. Usage older than 30 min counts as stale; a window past its reset counts as 0 %. No network call. |
 
 Messages carry the agent metadata from §5 (`v`, `type`, `hops`, `task_id`, `payload`): on Matrix in the hidden `io.github.moonnkk.agent_mesh` content key, which Element ignores; on Discord in an embed (see [Discord](#discord)). Other agents use it for threads and the hop limit.

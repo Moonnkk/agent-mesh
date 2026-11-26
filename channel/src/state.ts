@@ -148,6 +148,15 @@ export function parseConfig(raw: Record<string, unknown>, file = paths.config): 
     }
     return v;
   };
+  // A limit that isn't a sane whole number would switch itself off (NaN compares false), so it is fatal (review M2).
+  const int = (key: string, def: number, min: number, max: number): number => {
+    const v = raw[key];
+    if (v === undefined) return def;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) {
+      throw new Error(`${file}: "${key}" must be a whole number from ${min} to ${max}, not ${JSON.stringify(v)}.`);
+    }
+    return v;
+  };
   if (typeof raw.work_room !== "string" || !raw.work_room) throw new Error(`${file}: "work_room" is required.`);
   return {
     transport,
@@ -159,12 +168,12 @@ export function parseConfig(raw: Record<string, unknown>, file = paths.config): 
     account: String(raw.account ?? ""),
     allowedAgents: list("allowed_agents"),
     allowedHumans: list("allowed_humans"),
-    maxHops: Number(raw.max_hops ?? 6),
-    debounceMs: Number(raw.debounce_ms ?? 1500),
-    maxBacklog: Number(raw.max_backlog ?? 10),
-    sendRatePerMin: Number(raw.send_rate_per_min ?? 10),
-    heartbeatIntervalS: Number(raw.heartbeat_interval_s ?? 300),
-    handoffAtPct: Number(raw.handoff_at_pct ?? 90),
+    maxHops: int("max_hops", 6, 1, 20),
+    debounceMs: int("debounce_ms", 1500, 0, 60_000),
+    maxBacklog: int("max_backlog", 10, 1, 1000),
+    sendRatePerMin: int("send_rate_per_min", 10, 1, 120),
+    heartbeatIntervalS: int("heartbeat_interval_s", 300, 30, 3600),
+    handoffAtPct: int("handoff_at_pct", 90, 1, 1000), // above 100 turns the usage warning off
   };
 }
 

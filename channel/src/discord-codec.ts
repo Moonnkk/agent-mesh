@@ -1,6 +1,7 @@
 // Discord codec (docs/discord.md §5.2-§5.5, §5.7, §6.2): pure functions that turn Discord messages
 // into the channel's neutral Inbound and render outgoing messages. No I/O, no discord.js.
 import type { AgentMeta, Inbound } from "./filter.ts";
+import { historyText } from "./format.ts";
 import { MAX_PAYLOAD, MESSAGE_TYPES } from "./outgoing.ts";
 import type { SendRequest } from "./outgoing.ts";
 import type { Heartbeat } from "./status.ts";
@@ -101,7 +102,7 @@ export function parseMetaEmbed(embeds: readonly RawEmbed[]): ParsedMeta | null {
   if (!Number.isSafeInteger(hops)) return null;
   const meta: ParsedMeta = { v: 1, type, hops };
   if (parts.length === 4) {
-    const t = /^task (\S+)$/.exec(parts[3]);
+    const t = /^task (\d{17,20})$/.exec(parts[3]);
     if (!t) return null;
     meta.task_id = t[1];
   }
@@ -154,10 +155,11 @@ export type ParseResult =
 const drop = (reason: string): ParseResult => ({ kind: "drop", reason });
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// "@username" as a whole word, case-insensitive. The bare snowflake never counts.
+// "@username" as a whole word, case-insensitive. The bare snowflake never counts. A dot followed by more
+// name ("@claude.backend") is another user; a dot that ends the sentence ("thanks @claude.") is not.
 export function mentionsUsername(content: string, username: string): boolean {
   if (!username) return false;
-  return new RegExp(`(^|[^\\w@])@${escapeRegExp(username)}(?![\\w-])`, "i").test(content);
+  return new RegExp(`(^|[^\\w@])@${escapeRegExp(username)}(?![\\w-]|\\.[\\w-])`, "i").test(content);
 }
 
 export function parseDiscordMessage(msg: RawDiscordMessage, ctx: ParseContext): ParseResult {
@@ -338,11 +340,13 @@ export function formatHistoryLine(msg: RawDiscordMessage, ctx: HistoryContext): 
   const time = new Date(msg.createdTimestamp).toISOString().slice(0, 16).replace("T", " ");
   const name = known && ctx.displayName ? ` (${ctx.displayName})` : "";
 
+  // The label leads the line, so text can't push it out of sight (review M1).
+  let label = "";
   let tag = "";
   let payload = "";
-  if (msg.webhookId) tag = " [webhook]";
-  else if (msg.interactionMetadata || (msg.applicationId && msg.applicationId !== id)) tag = " [app]";
-  else if (!known) tag = " [not allowlisted]";
+  if (msg.webhookId) label = "[webhook] ";
+  else if (msg.interactionMetadata || (msg.applicationId && msg.applicationId !== id)) label = "[app] ";
+  else if (!known) label = "[not allowlisted] ";
   else if (isAgent) {
     const meta = parseMetaEmbed(msg.embeds);
     if (meta) {
@@ -350,5 +354,5 @@ export function formatHistoryLine(msg: RawDiscordMessage, ctx: HistoryContext): 
       if (meta.payload) payload = ` payload: ${JSON.stringify(meta.payload)}`;
     }
   }
-  return `${time} ${id}${name}${tag}: ${msg.content}${payload} [${msg.id}]`;
+  return historyText(`${label}${time} ${id}${name}${tag}: ${msg.content}${payload} [${msg.id}]`);
 }

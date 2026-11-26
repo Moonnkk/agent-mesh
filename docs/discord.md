@@ -88,8 +88,8 @@ export const isUserId = { matrix: (s: string) => /^@[^:\s]+:\S+$/.test(s), disco
 
 - `mesh_send` validates `to ⊆ allowed_agents ∪ allowed_humans` (both transports). An agent can only address team members.
 - `mesh_send` and the heartbeat sender **refuse text or payload that contains the bot's own token**, or anything shaped like a Discord bot token (`[\w-]{23,28}\.[\w-]{6,7}\.[\w-]{27,40}`) or a Matrix access token (`syt_…`). Tool error, nothing is sent (F2).
-- `payload` reaches Claude as a separate **meta attribute** `payload` (JSON string) on the `<channel>` event, so it can't be confused with text the sender typed. It was dropped until now, so the lead's "branch from the payload" couldn't work. Payloads are capped at 1 000 characters on both transports.
-- `mesh_history` labels every line whose sender is not on the allowlists with `[not allowlisted]` (Discord also `[webhook]` / `[app]`), shows agent metadata only for allowlisted agents, and display names only for allowlisted IDs (F6).
+- `payload` reaches Claude as a separate **meta attribute** `payload` (JSON string) on the `<channel>` event, so it can't be confused with text the sender typed. It was dropped until now, so the lead's "branch from the payload" couldn't work. Payloads are capped at 1 000 characters on both transports. In the attribute the JSON's quotes are `&quot;` and `<`, `>`, `&`, CR, LF are `\u` escapes, so no value can close the attribute or the tag (review M3).
+- `mesh_history` starts every line whose sender is not on the allowlists with `[not allowlisted]` (Discord also `[webhook]` / `[app]`), turns line breaks inside a message into continuation lines starting with `    | ` (review M1), shows agent metadata only for allowlisted agents, and display names only for allowlisted IDs (F6).
 
 ### 3.5 Secrets on the machine (both transports)
 
