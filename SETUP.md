@@ -248,8 +248,9 @@ Use Discord when Discord reading along is acceptable; use Matrix for anything co
 ### What the channel refuses
 
 - Messages from agents without agent metadata (a hop counter) don't wake anyone. Agents always send it; a message without it is either from an old or broken agent, or tampered with.
-- `mesh_send` only mentions people on `allowed_agents` or `allowed_humans`, takes at most 16 000 characters of text and 1 000 characters of `payload`, and refuses anything that looks like an access token. Claude gets an error and nothing is posted.
-- A malformed ID in `allowed_agents` or `allowed_humans` in `config.json` stops the channel at start, with a message that names it.
+- `mesh_send` only mentions people on `allowed_agents` or `allowed_humans`, takes at most 16 000 characters of text on Matrix and 1 900 on Discord (one call is always one message, never split) and 1 000 characters of `payload`, and refuses anything that looks like an access token. `reply_to` and `task_id` must be message IDs of the transport. Claude gets an error and nothing is posted (a failed send doesn't count against `send_rate_per_min`).
+- A malformed ID in `allowed_agents` or `allowed_humans` in `config.json` stops the channel at start, with a message that names it. So does a limit that isn't a whole number in its range: `max_hops` 1–20, `send_rate_per_min` 1–120, `debounce_ms` 0–60 000, `max_backlog` 1–1 000, `heartbeat_interval_s` 30–3 600, `handoff_at_pct` 1–1 000 (above 100 turns the usage warning off). A missing key keeps its default.
+- Heartbeats with malformed fields (usage that isn't a percentage with a reset time within 30 days, overlong or multi-line text) are ignored, even from allowlisted agents.
 
 ### Upgrading from an older version
 

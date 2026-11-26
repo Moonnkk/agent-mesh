@@ -130,7 +130,7 @@ What it does:
 |---|---|---|
 | `mesh_send` | `text`, `type?`, `to?[]`, `task_id?`, `payload?` (JSON object, at most 1 000 characters) | Posts to `#agents`. `to` fills `m.mentions.user_ids` and may only name allowlisted users. `task_id` posts into that task's thread. Refuses text or payload that contains an access token. |
 | `agent_status` | none | Returns the cached status of all agents: usage %, `resets_at`, last seen, state. Costs no Matrix call. |
-| `mesh_history` | `task_id?`, `limit?` (default 20) | Fetches recent messages of a thread or the room, for catching up after a restart. Senders off the allowlists are marked `[not allowlisted]`. |
+| `mesh_history` | `task_id?`, `limit?` (default 20) | Fetches recent messages of a thread or the room, for catching up after a restart. Lines from senders off the allowlists start with `[not allowlisted]`; line breaks inside a message become continuation lines (`    | `). |
 
 All three are allow-listed in the agent's `settings.json` so they never stop at a permission prompt (§10.3).
 

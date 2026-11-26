@@ -34,11 +34,72 @@ const hb = (agent: string, account: string, five: number, seven: number, over: P
 
 test("heartbeats are only accepted from the agent they describe, if it is me or allowlisted (§3.1)", () => {
   const allowed = new Set(["@claude-a:x"]);
-  assert.ok(acceptHeartbeat(hb("@claude-a:x", "monk", 1, 1), "@claude-a:x", "@me:x", allowed));
-  assert.ok(acceptHeartbeat(hb("@me:x", "monk", 1, 1), "@me:x", "@me:x", allowed));
-  assert.ok(!acceptHeartbeat(hb("@claude-a:x", "monk", 1, 1), "@mallory:x", "@me:x", allowed)); // spoofing someone else
-  assert.ok(!acceptHeartbeat(hb("@mallory:x", "monk", 1, 1), "@mallory:x", "@me:x", allowed)); // not allowlisted
-  assert.ok(!acceptHeartbeat(hb("@me:x", "monk", 1, 1), "@claude-a:x", "@me:x", allowed)); // an allowlisted agent posing as me
+  assert.ok(acceptHeartbeat(hb("@claude-a:x", "monk", 1, 1), "@claude-a:x", "@me:x", allowed, NOW));
+  assert.ok(acceptHeartbeat(hb("@me:x", "monk", 1, 1), "@me:x", "@me:x", allowed, NOW));
+  assert.ok(!acceptHeartbeat(hb("@claude-a:x", "monk", 1, 1), "@mallory:x", "@me:x", allowed, NOW)); // spoofing someone else
+  assert.ok(!acceptHeartbeat(hb("@mallory:x", "monk", 1, 1), "@mallory:x", "@me:x", allowed, NOW)); // not allowlisted
+  assert.ok(!acceptHeartbeat(hb("@me:x", "monk", 1, 1), "@claude-a:x", "@me:x", allowed, NOW)); // an allowlisted agent posing as me
+});
+
+test("malformed heartbeats from an allowlisted agent are rejected, on every transport (review L2)", () => {
+  const allowed = new Set(["@claude-a:x"]);
+  const accept = (over: Record<string, unknown>) => acceptHeartbeat({ ...hb("@claude-a:x", "monk", 1, 1), ...over } as Heartbeat, "@claude-a:x", "@me:x", allowed, NOW);
+  const win = (used_percentage: unknown, resets_at: unknown) => ({ used_percentage, resets_at });
+  assert.ok(accept({}));
+  assert.ok(accept({ usage: {} })); // no usage at all is fine
+  assert.ok(accept({ current_task: "$task" }));
+  for (const bad of [
+    { usage: { five_hour: win(10, "soon") } },
+    { usage: { five_hour: win(10, 8.64e15) } }, // RangeError in toISOString before
+    { usage: { seven_day: win(10, NOW / 1000 + 31 * 86400) } },
+    { usage: { five_hour: win(10, NOW / 1000 - 31 * 86400) } },
+    { usage: { five_hour: win(101, inAnHour) } },
+    { usage: { five_hour: win(-1, inAnHour) } },
+    { usage: { five_hour: win(Number.NaN, inAnHour) } },
+    { usage: { five_hour: "full" } },
+    { usage: "none" },
+    { state: 5 },
+    { state: "idle\n- @claude-b:x [lead]: idle" },
+    { role: "x".repeat(101) },
+    { account: null },
+    { channel_version: undefined },
+    { agent: "" },
+    { current_task: 7 },
+    { current_task: "x".repeat(300) },
+    { is_lead: "yes" },
+    { sent_ts: "now" },
+    { usage_ts: Number.POSITIVE_INFINITY },
+    { type: "status.other" },
+  ]) {
+    assert.ok(!accept(bad), JSON.stringify(bad));
+  }
+});
+
+test("agent_status never throws on a broken cache entry (review L2)", () => {
+  const broken = [
+    { ...hb("@a:x", "monk", 20, 30), usage: { five_hour: { used_percentage: 50, resets_at: 8.64e15 } } },
+    { ...hb("@b:x", "monk", 20, 30), usage: { five_hour: { used_percentage: 50, resets_at: "soon" } } },
+    { ...hb("@c:x", "monk", 20, 30), usage: undefined, agent: 42, usage_ts: "x" },
+  ] as unknown as Heartbeat[];
+  const out = summarize([...broken.map((h) => ({ hb: h, receivedAt: NOW })), { hb: hb("@ok:x", "monk", 20, 30), receivedAt: NOW }], NOW, 300_000);
+  assert.match(out, /@a:x .*resets \?/);
+  assert.match(out, /@b:x .*resets \?/);
+  assert.match(out, /@ok:x .*5h 20%/);
+});
+
+test("our own heartbeat leaves out usage windows the others would reject", () => {
+  const own = buildHeartbeat({
+    me: "@me:x",
+    account: "monk",
+    role: "worker",
+    isLead: false,
+    version: "t",
+    usage: { five_hour: { used_percentage: 40, resets_at: NOW / 1000 - 60 * 86400 }, seven_day: { used_percentage: 10, resets_at: inAnHour }, ts: NOW },
+    now: NOW,
+  });
+  assert.equal(own.usage.five_hour, undefined);
+  assert.deepEqual(own.usage.seven_day, { used_percentage: 10, resets_at: inAnHour });
+  assert.ok(acceptHeartbeat(own, "@me:x", "@me:x", new Set(), NOW));
 });
 
 test("cache keeps the newest heartbeat per agent by server time, not by the sender's sent_ts", () => {
