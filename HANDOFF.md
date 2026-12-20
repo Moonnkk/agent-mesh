@@ -1,6 +1,8 @@
 # Handoff: where we left off
 
-Last updated: 2026-11-26 (laptop, `C:\Users\<you>\Documents\agent-mesh`). **Everything is merged on `main`** (channel 0.8.0, 201 tests, CI green on Ubuntu and Windows). No open feature branches.
+Last updated: 2026-12-20 (laptop). **Everything is merged on `main`** (channel 0.8.0, 201 tests, CI green on Ubuntu and Windows). No open feature branches.
+
+**⚠️ The repo was re-created on 2026-12-20 with a rewritten history** (no private data; the code didn't change). Same URL, `github.com/Moonnkk/agent-mesh`, now public; the old repo with all PRs is the private `Moonnkk/agent-mesh-archive`. A clone from before that date must switch once, see [Switching an old clone](#switching-an-old-clone). Never push an old branch or commit: it would bring the old history back.
 
 **Picking this up on the PC? Go to [Start here on the PC](#start-here-on-the-pc-live-test-of-m3-m4-and-m5-with-one-bot)** for Matrix, then [Discord live test](#discord-live-test).
 
@@ -132,22 +134,27 @@ Write the results into the status table above.
 5. **Linux run** on Fedora or Ubuntu with a **new bot per machine**, following [spikes/e2ee/README.md](spikes/e2ee/README.md), **identity first, then invite**. Fill in the results table.
 6. **Live-test M4** with two bots on two accounts, following the test plan in [agents/README.md](agents/README.md). This needs a second bot (e.g. on the laptop or a friend's machine), both rooms, and a test repository both can push to. Tune the rule texts in `agents/` from what the agents actually do.
 7. Optional: test **rebuilding a bot** (new login → `SPIKE_RECOVERY_KEY=… npm run spike`), and run the spike on the laptop with its own bot (e.g. `@claude-laptop`).
-8. **When the build is finished:** work through [Before making the repo public](#before-making-the-repo-public) below.
+8. **When the build is finished:** add a `LICENSE` (see [Public repo](#public-repo)).
 
 **Live testing on the PC:** `sandbox/m1-test/` is gitignored. Its `.mcp.json` points the channel at `C:/Users/<you>/.agent-mesh-spike-2`, and `.claude/settings.json` has the tool permissions, statusline and hooks. Start Claude there with `.\start-claude.cmd`, which calls the winget-installed CLI (not on PATH). Don't use a `.ps1` script: the PowerShell execution policy blocks it.
 
 **Setting up a test project on another machine (or again):** `cd channel`, then `npm run init-project -- <folder> --home <bot state dir>`. It writes the same pieces the sandbox has, but into `.claude/settings.local.json` and `CLAUDE.local.md`. Not tried in a live Claude Code session yet: check on first use that the statusline shows, that the three tools run without a permission prompt, and that Claude Code offers to approve the imported rule files.
 
-## Before making the repo public
+## Public repo
 
-The repo stays **private** until the build works. Friends get access as collaborators in the meantime. When we go public:
+The repo is public since 2026-12-20. Our domain, names, paths and personal notes were removed from every commit, and no secrets, `state/`, `.env` or `RECOVERY_KEY.txt` were ever committed. Keep it that way: examples use `example.org`, `@alice`, `C:\Users\<you>`, and real IDs, paths and tokens only live in the state folders outside the repo.
 
-- [x] Replace our own domain with `example.org` everywhere (0.8.0). Setup no longer has a default homeserver: it asks for the bot user first and finds the homeserver through `.well-known`, so Enter still works. The Matrix metadata key is now `io.github.moonnkk.agent_mesh`: channels before 0.8.0 don't understand it, so update every machine together
-- [x] Personal names in the domain examples replaced with `@alice:example.org` / `"account": "alice"` (other nicknames such as `monk` in tests and this file are still there)
-- [ ] Remove or neutralize the "Context for a Claude session" notes about personal preferences at the end of this file
-- [ ] Add a `LICENSE` (e.g. MIT) and mention it in `README.md`
-- [ ] Scan the full git history for secrets and personal data, not just the latest commit. If anything sensitive was ever committed, rewrite history or start a fresh public repo
-- [ ] Double-check that `state/`, `.env` and `RECOVERY_KEY.txt` were never committed
+Still open: add a `LICENSE` (e.g. MIT) and mention it in `README.md`.
+
+### Switching an old clone
+
+In the existing folder, so `sandbox/`, `node_modules` and the agent projects' paths stay as they are:
+
+1. `git status` and `git log --branches --not --remotes`. If there are uncommitted changes or unpushed commits, stop and ask before going on.
+2. `git fetch --prune origin`, `git checkout main`, `git reset --hard origin/main`.
+3. Delete all other local branches (everything merged is in the archive).
+4. `git config user.name Moonnkk` (this repo only), so new commits don't carry a real name. Check `git config user.email` is the GitHub noreply address.
+5. Leave `~/.agent-mesh*` alone: bot logins and keys don't depend on the repo. `cd channel`, `npm test`, expect 201 passing.
 
 ## Setting up the laptop
 
