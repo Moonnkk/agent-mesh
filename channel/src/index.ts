@@ -13,16 +13,13 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import type { FilterContext, Inbound } from "./filter.ts";
 import { formatUsageWarning, type ChannelPayload } from "./format.ts";
 import { log, routeSdkLogsToStderr } from "./log.ts";
-import { createDiscordTransport, FatalDiscordError } from "./discord.ts";
-import { createMatrixTransport, FatalMatrixError } from "./matrix.ts";
+import { isExpectedError, startMesh, type Mesh } from "./mesh.ts";
 import { Conversation, RateLimiter } from "./outgoing.ts";
 import { createPipeline } from "./pipeline.ts";
-import { startPublisher } from "./publisher.ts";
-import { findToken, tokenRefusal } from "./secrets.ts";
-import { acquireLock, credsSecret, loadConfig, loadCreds, paths, readJsonOrUndefined } from "./state.ts";
-import { acceptHeartbeat, buildHeartbeat, HandoffWatch, StatusCache, summarize, type Heartbeat, type LocalState, type LocalUsage } from "./status.ts";
+import { findToken } from "./secrets.ts";
+import { paths, readJsonOrUndefined } from "./state.ts";
+import { buildHeartbeat, HandoffWatch, StatusCache, summarize, type LocalUsage } from "./status.ts";
 import { createToolHandler, TOOLS, type ToolDeps } from "./tools.ts";
-import { openTransport } from "./transport.ts";
 
 const VERSION = "0.8.0";
 
@@ -68,31 +65,22 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
   }
 });
 
-// A problem in config.json or creds.json: stops the channel with a clear message (discord.md §3.2).
-class ConfigError extends Error {}
-
-let releaseLock = () => {};
-let stopTransport = () => {};
-let flushPending = async () => {};
-let sayGoodbye = async () => {};
+let mesh: Mesh | undefined;
 let shuttingDown = false;
 
 async function shutdown(code: number): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   try {
-    await flushPending();
-    // Best effort "offline" heartbeat, but never hang the shutdown on it.
-    await Promise.race([sayGoodbye(), new Promise((r) => setTimeout(r, 2000))]);
-    stopTransport();
+    await mesh?.flushPending();
   } catch {}
-  releaseLock();
+  await mesh?.stop(); // offline heartbeat (best effort), transport, lock
   process.exit(code);
 }
 
 async function fail(err: unknown): Promise<void> {
   const message = err instanceof Error ? err.message : String(err);
-  const expected = err instanceof FatalMatrixError || err instanceof FatalDiscordError || err instanceof ConfigError;
+  const expected = isExpectedError(err);
   log(expected ? `Stopped: ${message}` : "Unexpected error:", expected ? "" : err);
   toolDeps = undefined;
   await notify({ content: `agent-mesh channel stopped: ${message}`, meta: { msg_type: "channel_error" } }).catch(() => {});
@@ -156,90 +144,9 @@ function runSelftest(): void {
 }
 
 async function run(): Promise<void> {
-  let config, creds;
-  try {
-    config = loadConfig();
-    creds = loadCreds(config.transport);
-  } catch (e: any) {
-    throw new ConfigError(e?.message ?? String(e));
-  }
-  releaseLock = acquireLock();
-
-  const transport = await openTransport(config, creds, (err) => void fail(err), { matrix: createMatrixTransport, discord: createDiscordTransport });
-  stopTransport = transport.stop;
-  const ctx: FilterContext = {
-    kind: transport.kind,
-    me: transport.me,
-    workRoomId: transport.workRoomId,
-    isLead: config.isLead,
-    allowedAgents: new Set(config.allowedAgents),
-    allowedHumans: new Set(config.allowedHumans),
-    maxHops: config.maxHops,
-  };
-  const secret = credsSecret(creds);
-  const conversation = new Conversation();
-  const pipeline = createPipeline(
-    ctx,
-    {
-      debounceMs: config.debounceMs,
-      maxBacklog: config.maxBacklog,
-      startedAt: Date.now(),
-      onWake: (ev, human) => conversation.add(ev, human),
-    },
-    notify,
-  );
-  flushPending = pipeline.flushAll;
-
-  // Status (M3): heartbeats from the status room, ours built from the statusline/hook files.
-  const statusCache = new StatusCache();
-  const intervalMs = config.heartbeatIntervalS * 1000;
-  const buildOwn = () =>
-    buildHeartbeat({
-      me: transport.me,
-      account: config.account,
-      role: config.role,
-      isLead: config.isLead,
-      version: VERSION,
-      usage: readJsonOrUndefined<LocalUsage>(paths.usage),
-      state: readJsonOrUndefined<LocalState>(paths.state),
-      currentTask: conversation.last?.taskId,
-    });
-
-  await transport.start({
-    onMessage: (ev) => pipeline.handle(ev),
-    // Same checks for every transport (discord.md §3.1). A server time in the future counts as now.
-    onHeartbeat: (hb, sender, receivedAt) => {
-      if (acceptHeartbeat(hb, sender, transport.me, ctx.allowedAgents)) statusCache.update(hb, Math.min(receivedAt, Date.now()));
-    },
-  });
-
-  if (config.statusRoom) {
-    const publish = async (hb: Heartbeat) => {
-      const token = findToken(JSON.stringify(hb), secret);
-      if (token) throw new Error(tokenRefusal(token));
-      await transport.sendHeartbeat(hb);
-      statusCache.update(hb);
-    };
-    const publisher = startPublisher({ build: buildOwn, publish, intervalMs });
-    sayGoodbye = async () => {
-      publisher.stop();
-      await publisher.publishNow({ ...buildOwn(), state: "offline" });
-    };
-  } else {
-    log("No status_room configured: heartbeats are off, and agent_status only shows this agent.");
-  }
-
-  toolDeps = {
-    conversation,
-    limiter: new RateLimiter(config.sendRatePerMin),
-    transport,
-    allowedRecipients: new Set([...config.allowedAgents, ...config.allowedHumans]),
-    findToken: (text) => findToken(text, secret),
-    status: () => {
-      statusCache.update(buildOwn()); // our own entry is always current
-      return summarize(statusCache.all(), Date.now(), intervalMs);
-    },
-  };
+  mesh = await startMesh({ version: VERSION, deliver: notify, onFatal: (err) => void fail(err) });
+  toolDeps = mesh.toolDeps;
+  const { config } = mesh;
 
   // Handoff rule (M4, §7.3): wake Claude once per 5-hour window when its own usage reaches the threshold.
   const handoffWatch = new HandoffWatch(config.handoffAtPct);
