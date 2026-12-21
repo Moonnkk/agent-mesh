@@ -198,7 +198,7 @@ Mention abuse: Discord sends use `allowedMentions.parse: []`, and recipients are
 | | Content | Done when |
 |---|---|---|
 | A0 | ACP spike, security review | Done: T1–T16 in spikes/acp/README.md; review findings in §6.5 |
-| A1 | `startMesh` core split out of `index.ts` | Claude channel unchanged, all tests green |
+| A1 | `startMesh` core split out of `index.ts` (`mesh.ts`) | Done: Claude channel unchanged, all tests green |
 | A2 | `acp-client.ts`, permission policy | Unit tests against a fake ACP agent: prompts, chunks, stop reasons, the §3.5 policy table (incl. junctions, unknown tools, shadowed server names), unasked tool calls, exit and restart. Live checks: edit tool names besides `write_file`, junctions, pipe key not stored |
 | A3 | `acp-runner.ts`: queue, auto-reply, tool bridge, sessions, heartbeats, single-user check | Unit tests; a live run with `agy` answering a Discord mention |
 | A4 | `init-project --agent antigravity`, SETUP.md, HANDOFF | A fresh setup on the laptop works end to end |
