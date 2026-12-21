@@ -1,6 +1,6 @@
 # Antigravity agents on the mesh (design v0.4)
 
-Status: **A1–A3 built**; A3 was checked live against `agy`, without Discord. The spike ([spikes/acp](../spikes/acp/README.md), results there) informed v0.2; the security review's findings are in v0.3 (list in §6.5); v0.4 adds what the A3 live check found (§3.8: `agy`'s unasked `TEMP` folder, `edit_file`).
+Status: **A1–A3 built**; A3 was checked live against `agy`, without Discord. The spike ([spikes/acp](../spikes/acp/README.md), results there) informed v0.2; the security review's findings are in v0.3 (list in §6.5); v0.4 adds what the A3 live check found (§3.8: `agy`'s unasked `TEMP` folder, `edit_file`); v0.5 what the first Discord run found (`agy` reads its project without asking).
 
 ## 1. Goals and non-goals
 
@@ -80,7 +80,7 @@ If the proxy fails, the agent still answers through auto-reply (§3.3).
 
 ### 3.5 Permissions
 
-The spike showed that in `default` mode `agy` asks the client before **every** file read or write, shell command, web access (it went through the shell) and MCP tool call, inside the project and outside it (T3–T6, T10–T16). Two exceptions: the agent reads its own MCP schema cache under `~/.gemini/antigravity-cli/mcp/` without asking (T3), and it reads and writes **its `TEMP` folder** without asking (A3 live check, §3.8). The runner therefore starts `agy` with a fresh, empty `TEMP`/`TMP` of its own, so the user's Temp folder (other programs' files) asks like any other folder outside the project. So **the runner is the gatekeeper**, and it decides in code, never from Discord content.
+The spike showed that in `default` mode `agy` asks the client before **every** file read or write, shell command, web access (it went through the shell) and MCP tool call, inside the project and outside it (T3–T6, T10–T16). Three exceptions: the agent reads its own MCP schema cache under `~/.gemini/antigravity-cli/mcp/` without asking (T3), it reads and writes **its `TEMP` folder** without asking (A3 live check, §3.8), and `agy` 1.6.1 **reads files inside the project** without asking (first Discord run, §3.8; edits there still ask). The runner therefore starts `agy` with a fresh, empty `TEMP`/`TMP` of its own, so the user's Temp folder (other programs' files) asks like any other folder outside the project. So **the runner is the gatekeeper**, and it decides in code, never from Discord content.
 
 **Mode:** `default`, set again after every `session/new` and `session/load`. Not `accept-edits`: there, `agy`'s own reviewer approves edits inside the project without asking the client (`autoReview.decision: "approved"`), so the runner couldn't stop the agent from writing files that run code later, such as `.git/config` (`core.fsmonitor`, hooks), `.vscode/tasks.json` or `package.json` scripts (AG-H1). Never `auto` and never `--dangerously-skip-permissions`: in `auto` the agent read the stand-in token with both its file tool and the shell, without asking (T5, T6).
 
@@ -99,7 +99,7 @@ The spike showed that in `default` mode `agy` asks the client before **every** f
 - Rejected requests are counted per turn and named in the answer's status line ("2 actions were blocked: a shell command, a file outside the project"), so the owner sees why something didn't happen.
 - The runner advertises no `fs` and no `terminal` capability, so the agent uses its own tools, and their permission requests come to the runner.
 
-**Watching what wasn't asked (AG-H3):** the runner checks every `tool_call` / `tool_call_update`. A tool call that never went through `session/request_permission` (for example `autoReview.decision: "approved"`) and isn't a read in `~/.gemini/antigravity-cli/mcp/` or a read/write in the agent's own `TEMP` makes the runner cancel the turn, end the session (the stored session ID is dropped too) and post a fixed notice. From that moment on every further permission request and every mesh tool call is refused until a new session is up: the unasked call has already happened when the runner sees it, so nothing may leave in the gap. The same if the session reports a mode other than `default` (`current_mode_update`, or `autoReview.mode` in an update).
+**Watching what wasn't asked (AG-H3):** the runner checks every `tool_call` / `tool_call_update`. A tool call that never went through `session/request_permission` (for example `autoReview.decision: "approved"`) and isn't a read in `~/.gemini/antigravity-cli/mcp/`, a read/write in the agent's own `TEMP`, or a read the policy would have allowed had it been asked (inside the project, not a secrets file, not through a link out of the project) makes the runner cancel the turn, end the session (the stored session ID is dropped too) and post a fixed notice. From that moment on every further permission request and every mesh tool call is refused until a new session is up: the unasked call has already happened when the runner sees it, so nothing may leave in the gap. The same if the session reports a mode other than `default` (`current_mode_update`, or `autoReview.mode` in an update).
 
 **At start (AG-H3):** the runner reads Antigravity's effective settings (global `~/.gemini/antigravity-cli/settings.json`, global `~/.gemini/config/mcp_config.json`, and the project's `.agents/` / `.gemini/` config) and refuses to start if they contain `permissions.allow` rules or MCP servers, because those would act in runner sessions without asking. The message says which entry and why.
 
@@ -131,6 +131,7 @@ The runner, ACP client, tool bridge and proxy were run against the real `agy acp
 | Write in the user's Temp folder | same as the read: unasked without its own `TEMP`, asks with it |
 | Read next to the agent's own `TEMP` (its parent folder) | asks, blocked: only the `TEMP` subtree is unasked |
 | Project folder inside the user's Temp | without its own `TEMP`, every project edit ran unasked (and ended the session); with it, edits ask normally |
+| Read a project file (first Discord run) | `read_file` inside the project ran **without asking**. Before the fix the runner took it for a violation and ended every session that looked at the code; now an unasked read counts as fine only if the policy would have allowed it, so an unasked read of `.env` still ends the session |
 | Bridge key | `agy` stores the MCP server entry, key included, in its conversation database under `~/.gemini/antigravity-cli/conversations/`. Accepted: the key is new per run, dies with the runner, and only grants the three mesh tools the agent has anyway; a process of the same user that can read that database can also read the bot token in the state folder |
 
 ## 4. Config

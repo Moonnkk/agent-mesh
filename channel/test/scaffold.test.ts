@@ -127,7 +127,7 @@ test("init-project refuses a missing folder or broken JSON", () => {
   assert.equal(run([path.join(tmp(), "nope")]).status, 1);
   const project = tmp();
   fs.writeFileSync(path.join(project, ".mcp.json"), "{ not json");
-  const r = run([project]);
+  const r = run([project, "--home", tmp()]); // not the real ~/.agent-mesh, whose config may be anything
   assert.equal(r.status, 1);
   assert.match(r.stderr, /not valid JSON/);
   assert.equal(fs.readFileSync(path.join(project, ".mcp.json"), "utf8"), "{ not json");

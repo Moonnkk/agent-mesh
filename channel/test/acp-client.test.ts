@@ -136,6 +136,34 @@ test("reads of agy's own MCP schema cache are not a violation", async () => {
   }
 });
 
+test("unasked reads inside the project are not a violation; an unasked read of a secrets file there is", async () => {
+  // agy reads its workspace without asking (A4 live run).
+  fs.mkdirSync(project, { recursive: true });
+  fs.writeFileSync(path.join(project, "math.ts"), "");
+  {
+    const { opts, events } = setup();
+    const agent = await AcpAgent.start(opts);
+    try {
+      const r = await agent.prompt(script([{ unasked: tc("r", "read_file", { Path: path.join(project, "math.ts") }) }, { say: "ok" }]));
+      assert.equal(r.stopReason, "end_turn");
+      assert.deepEqual(events.violations, []);
+    } finally {
+      await agent.stop();
+    }
+  }
+  {
+    const { opts } = setup();
+    const agent = await AcpAgent.start(opts);
+    try {
+      const r = await agent.prompt(script([{ unasked: tc("e", "read_file", { Path: path.join(project, ".env") }) }, { say: "leaked" }]));
+      assert.equal(r.stopReason, "violation");
+      assert.match(r.violation!, /ran without asking/);
+    } finally {
+      await agent.stop();
+    }
+  }
+});
+
 test("self-approval, a rejected call that still ran, and a mode switch are violations", async () => {
   for (const [steps, pattern] of [
     [[{ approved: tc("s", "write_file", { Path: inProject("a.txt") }, "edit"), reviewMode: "default" }], /approved a file edit by itself/],

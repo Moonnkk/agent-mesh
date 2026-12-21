@@ -232,7 +232,7 @@ export class AcpAgent {
     const review = u._meta?.antigravity?.autoReview;
     if (review?.mode !== undefined && !ALLOWED_MODES.has(review.mode)) return this.violate(`a tool call ran in mode ${JSON.stringify(review.mode)}`);
     const id = typeof u.toolCallId === "string" ? u.toolCallId : "";
-    const fine = () => unaskedIsFine(u, this.opts.policy);
+    const fine = () => unaskedIsFine(u, this.policyCtx);
     if (review?.decision === "approved" && !this.asked.get(id) && !fine()) return this.violate(`the agent approved ${describe(u)} by itself`);
     if (u.status === "completed") {
       if (this.asked.get(id) === false) return this.violate(`${describe(u)} ran although it was rejected`);
