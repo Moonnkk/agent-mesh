@@ -7,9 +7,10 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { acpStartScript, AGENTS_END, AGENTS_START, findAgy, mergeAgentsRules } from "../src/scaffold-acp.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/init-project.ts");
-const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "am-acp-")));
+const tmp = () => fs.realpathSync(tempDir("am-acp-"));
 const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf8"));
 const exe = process.platform === "win32" ? "agy.exe" : "agy";
 
@@ -51,6 +52,8 @@ test("init-project --agent antigravity: AGENTS.md rules, config keys, start scri
   const start = fs.readFileSync(path.join(m.home, process.platform === "win32" ? "start-agent.cmd" : "start-agent.sh"), "utf8");
   assert.ok(start.includes(m.project) && start.includes(m.home) && start.includes("acp-runner.ts"));
   assert.match(fs.readFileSync(path.join(m.project, ".git", "info", "exclude"), "utf8"), /^\/AGENTS\.md$/m);
+  assert.match(fs.readFileSync(path.join(m.project, ".git", "info", "exclude"), "utf8"), /^\/\.agents\/agents\/agent-mesh\.md$/m);
+  assert.match(fs.readFileSync(path.join(m.project, ".agents", "agents", "agent-mesh.md"), "utf8"), /^tools: \[read_file, edit_file, write_file\]$/m);
 
   // A rerun keeps the owner's own AGENTS.md text and replaces only our block; config.json says antigravity now.
   fs.writeFileSync(path.join(m.project, "AGENTS.md"), "# My rules\n\nBe brief.\n\n" + rules.replace("Your final answer", "OLD"));
@@ -106,6 +109,7 @@ test("start scripts: absolute node and runner, the project and the state folder,
   const o = { node: "C:\\node\\node.exe", runner: "C:\\mesh\\channel\\src\\acp-runner.ts", project: "C:\\work\\p", stateDir: "C:\\Users\\a\\.agent-mesh" };
   const win = acpStartScript("win32", o);
   assert.equal(win.name, "start-agent.cmd");
+  assert.match(win.content, /\r\nif not defined AGENT_MESH_NO_PROMPT \(\r\n  set "AGENT_MESH_NO_PROMPT=1"\r\n  call "%~f0" %\* <nul\r\n  goto :eof\r\n\)\r\n/);
   assert.match(win.content, /set "AGENT_MESH_HOME=C:\\Users\\a\\\.agent-mesh"\r\n"C:\\node\\node\.exe" "C:\\mesh\\channel\\src\\acp-runner\.ts" --project "C:\\work\\p" %\*\r\n$/);
   const sh = acpStartScript("linux", { node: "/usr/bin/node", runner: "/m/acp-runner.ts", project: "/w/p", stateDir: "/h/.agent-mesh" });
   assert.match(sh.content, /^AGENT_MESH_HOME='\/h\/\.agent-mesh' exec '\/usr\/bin\/node' '\/m\/acp-runner\.ts' --project '\/w\/p' "\$@"$/m);

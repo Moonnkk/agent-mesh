@@ -8,6 +8,9 @@
 //   {"stop": "max_tokens"}             the stop reason (default end_turn)
 //   {"exit": 1}                        the process exits mid-turn
 //   {"hang": true}                     never answers the prompt
+//   {"commands": ["schedule"]}         available_commands_update
+// After session/set_mode it announces its slash commands: FAKE_COMMANDS (JSON list; "none" sends nothing),
+// by default those of agy's restricted agent.
 // Everything received is appended to FAKE_LOG (JSON lines). FAKE_STATE keeps session IDs across restarts.
 import fs from "node:fs";
 import readline from "node:readline";
@@ -32,6 +35,9 @@ const ask = (params: object) =>
     send({ id, method: "session/request_permission", params });
   });
 
+const sendCommands = (sid: string, names: string[]) =>
+  update(sid, { sessionUpdate: "available_commands_update", availableCommands: names.map((name) => ({ name, description: name })) });
+
 const OPTIONS = [
   { optionId: "allow", name: "Allow", kind: "allow_once" },
   { optionId: "deny", name: "Deny", kind: "reject_once" },
@@ -52,6 +58,7 @@ async function runPrompt(id: number, params: any) {
     if (step.say !== undefined) update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: step.say } });
     if (step.usage) update(sid, { sessionUpdate: "usage_update", used: step.usage[0], size: step.usage[1] });
     if (step.mode) update(sid, { sessionUpdate: "current_mode_update", currentModeId: step.mode });
+    if (step.commands) sendCommands(sid, step.commands);
     if (step.ask) {
       const tc = step.ask;
       update(sid, { sessionUpdate: "tool_call", ...tc, status: "in_progress" });
@@ -103,6 +110,9 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       update(p.sessionId, { sessionUpdate: "tool_call", toolCallId: "old-1", name: "run_command", args: { CommandLine: "x" }, status: "completed" });
       return send({ id: msg.id, result: {} });
     case "session/set_mode":
+      send({ id: msg.id, result: {} });
+      if (process.env.FAKE_COMMANDS !== "none") sendCommands(p.sessionId, JSON.parse(process.env.FAKE_COMMANDS ?? '["plan","learn","usage"]'));
+      return;
     case "session/set_config_option":
       return send({ id: msg.id, result: {} });
     case "session/cancel":

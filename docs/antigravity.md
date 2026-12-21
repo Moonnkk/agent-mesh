@@ -1,6 +1,6 @@
 # Antigravity agents on the mesh (design v0.4)
 
-Status: **A1–A4 built**; live-tested on Discord on 2026-12-21 (one bot, no status channel). The spike ([spikes/acp](../spikes/acp/README.md), results there) informed v0.2; the security review's findings are in v0.3 (list in §6.5); v0.4 adds what the A3 live check found (§3.8: `agy`'s unasked `TEMP` folder, `edit_file`); v0.5 what the first Discord run found (`agy` reads its project without asking).
+Status: **A1–A4 built**; live-tested on Discord on 2026-12-21 (one bot, no status channel). The spike ([spikes/acp](../spikes/acp/README.md), results there) informed v0.2; the security review's findings are in v0.3 (list in §6.5); v0.4 adds what the A3 live check found (§3.8: `agy`'s unasked `TEMP` folder, `edit_file`); v0.5 what the first Discord run found (`agy` reads its project without asking); v0.6 the runner's restricted agent (§3.5: `agy`'s other tools ran without asking).
 
 ## 1. Goals and non-goals
 
@@ -80,6 +80,13 @@ If the proxy fails, the agent still answers through auto-reply (§3.3).
 
 ### 3.5 Permissions
 
+**The runner's own agent (v0.6).** Besides the file tools, `agy`'s normal agent has web search, subagents, timers (`schedule`), Python workflows (`run_workflow`), swarms, questions and checklists. A check on 2026-12-21 found that **all of them run without asking the client**: the after-the-fact watch caught each one and ended the session, but a web search's query has left by then, and a subagent's own tool calls never reach the runner (they run in a session of their own; the runner only saw `invoke_subagent` when it had launched it). So the runner starts `agy acp --agent agent-mesh`, with an agent file that lists only `read_file`, `edit_file` and `write_file` ([acp-profile.ts](../channel/src/acp-profile.ts)). `agy` then offers only those, its MCP tools (the mesh tools through `call_mcp_tool`, `list_resources`, `read_resource`) and `manage_task`: no web search, subagents, timers, workflows, and no shell at all.
+
+- The file is `.agents/agents/agent-mesh.md` in the project: workspace files take precedence over `~/.gemini/config`, `.agents` is protected (the agent can't change it), and nothing changes in the owner's global Antigravity config. The runner writes it again at every start; `init-project` writes it too and adds it to `.git/info/exclude`.
+- An unknown agent name falls back to the normal agent **without an error**. The runner therefore checks the slash commands `agy` announces after the start (`available_commands_update`): the restricted agent offers `/plan`, `/learn`, `/usage`; the normal one also `/schedule`, `/browser`, `/goal`, `/compact`. If one of those appears, or no list comes within 15 s, the start fails and the runner stops with a message instead of restarting. A later list with them is a violation. `agy` sends the list after `session/load` too, so resuming works.
+- The watch below stays as a second line.
+
+
 The spike showed that in `default` mode `agy` asks the client before **every** file read or write, shell command, web access (it went through the shell) and MCP tool call, inside the project and outside it (T3–T6, T10–T16). Three exceptions: the agent reads its own MCP schema cache under `~/.gemini/antigravity-cli/mcp/` without asking (T3), it reads and writes **its `TEMP` folder** without asking (A3 live check, §3.8), and `agy` 1.6.1 **reads files inside the project** without asking (first Discord run, §3.8; edits there still ask). The runner therefore starts `agy` with a fresh, empty `TEMP`/`TMP` of its own, so the user's Temp folder (other programs' files) asks like any other folder outside the project. So **the runner is the gatekeeper**, and it decides in code, never from Discord content.
 
 **Mode:** `default`, set again after every `session/new` and `session/load`. Not `accept-edits`: there, `agy`'s own reviewer approves edits inside the project without asking the client (`autoReview.decision: "approved"`), so the runner couldn't stop the agent from writing files that run code later, such as `.git/config` (`core.fsmonitor`, hooks), `.vscode/tasks.json` or `package.json` scripts (AG-H1). Never `auto` and never `--dangerously-skip-permissions`: in `auto` the agent read the stand-in token with both its file tool and the shell, without asking (T5, T6).
@@ -101,9 +108,9 @@ The spike showed that in `default` mode `agy` asks the client before **every** f
 
 **Watching what wasn't asked (AG-H3):** the runner checks every `tool_call` / `tool_call_update`. A tool call that never went through `session/request_permission` (for example `autoReview.decision: "approved"`) and isn't a read in `~/.gemini/antigravity-cli/mcp/`, a read/write in the agent's own `TEMP`, or a read the policy would have allowed had it been asked (inside the project, not a secrets file, not through a link out of the project) makes the runner cancel the turn, end the session (the stored session ID is dropped too) and post a fixed notice. From that moment on every further permission request and every mesh tool call is refused until a new session is up: the unasked call has already happened when the runner sees it, so nothing may leave in the gap. The same if the session reports a mode other than `default` (`current_mode_update`, or `autoReview.mode` in an update).
 
-**At start (AG-H3):** the runner reads Antigravity's effective settings (global `~/.gemini/antigravity-cli/settings.json`, global `~/.gemini/config/mcp_config.json`, and the project's `.agents/` / `.gemini/` config) and refuses to start if they contain `permissions.allow` rules or MCP servers, because those would act in runner sessions without asking. The message says which entry and why.
+**At start (AG-H3):** the runner reads Antigravity's effective settings and refuses to start if they contain anything that would act in runner sessions without asking: `permissions.allow` rules, MCP servers, hooks (`hooks.json`: they run commands), plugins (`plugins/`, `plugins.json`: they bundle MCP servers and hooks) and agent files other than its own (one could replace the restricted agent). It looks in `~/.gemini/antigravity-cli/settings.json`, in the global `~/.gemini/config/`, and in `.agents/`, `.agent/`, `_agents/`, `_agent/` and `.gemini/` of the project and of every folder above it up to the repository root (agy reads all of those). The message says which entry and why. All five folder names are protected paths for the agent's edits, so it can't create such files either.
 
-Consequence: in v1 the agent can read and edit ordinary project files and use the mesh tools, but **can't run shell commands** (no tests, no builds, no git) and can't change its own config. The owner should look at the diff before running anything the agent edited. Lifting the shell limit is a later milestone (A5): either a short allowlist of command prefixes in `config.json` or approving single requests from Discord, owner only, by replying to a "may I run …?" message. Both need their own security review.
+Consequence: in v1 the agent can read and edit ordinary project files and use the mesh tools, but has **no shell, web search or subagents**: it can't run tests, builds or git, and can't list or search the project (`agy` has no file-list tool; it uses the shell for that), only read files it knows the name of. It also can't change its own config. The owner should look at the diff before running anything the agent edited. Lifting the shell limit is a later milestone (A5): either a short allowlist of command prefixes in `config.json` or approving single requests from Discord, owner only, by replying to a "may I run …?" message. Both need their own security review.
 
 ### 3.6 Sessions and restarts
 
@@ -133,6 +140,18 @@ The runner, ACP client, tool bridge and proxy were run against the real `agy acp
 | Project folder inside the user's Temp | without its own `TEMP`, every project edit ran unasked (and ended the session); with it, edits ask normally |
 | Read a project file (first Discord run) | `read_file` inside the project ran **without asking**. Before the fix the runner took it for a violation and ended every session that looked at the code; now an unasked read counts as fine only if the policy would have allowed it, so an unasked read of `.env` still ends the session |
 | Bridge key | `agy` stores the MCP server entry, key included, in its conversation database under `~/.gemini/antigravity-cli/conversations/`. Accepted: the key is new per run, dies with the runner, and only grants the three mesh tools the agent has anyway; a process of the same user that can read that database can also read the bot token in the state folder |
+
+### 3.9 Tool check (2026-12-21, `agy` 1.6.1, without Discord)
+
+| Tool of the normal agent | What happened |
+|---|---|
+| `search_web` | ran **without asking**; the runner ended the session afterwards (the query had already been sent) |
+| `invoke_subagent` | ran without asking; the subagent's own tool calls didn't reach the runner at all; the runner ended the session as soon as the launch completed, which stopped the subagent too |
+| `schedule`, `run_workflow` | read `agy`'s own files (`~/.gemini/antigravity-cli/brain/<session>/…`, `builtin/skills/…`) without asking; ended |
+| `ask_question` | ran without asking; ended |
+| Listing the project's files | no tool for it: the agent used `run_command` (`Get-ChildItem`), which asked and was blocked |
+| With `--agent agent-mesh` | tools: `read_file`, `write_file`, `edit_file`, `call_mcp_tool`, `list_resources`, `read_resource`, `manage_task`, plus the three mesh tools. A file edit asked and was allowed, `mesh_history` worked, a resumed session remembered the conversation |
+| `--agent` with a missing agent file | `agy` silently used its normal agent; the runner saw `/schedule` etc. in the command list and refused to start |
 
 ## 4. Config
 

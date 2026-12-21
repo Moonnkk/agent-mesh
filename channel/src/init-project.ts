@@ -1,8 +1,8 @@
 // Prepares a project folder for an agent:  npm run init-project -- <project folder> [--home <dir>] [--lead | --worker]
 //                                           [--agent claude-code | antigravity]
 //
-// For an Antigravity agent (docs/antigravity.md §5) it writes only AGENTS.md (the rules, between markers) and a
-// start script in the bot's state folder, and sets "agent" and "acp_command" in config.json. The rest of this
+// For an Antigravity agent (docs/antigravity.md §5) it writes only AGENTS.md (the rules, between markers), the
+// runner's agent file .agents/agents/agent-mesh.md and a start script in the bot's state folder, and sets "agent" and "acp_command" in config.json. The rest of this
 // comment is about Claude Code agents.
 //
 // Writes or merges, keeping what is already there:
@@ -178,6 +178,7 @@ async function main(): Promise<void> {
 // docs/antigravity.md §5: AGENTS.md rules, config keys, start script in the state folder, start checks.
 async function initAntigravity(projectDir: string, paths: { home: string; config: string }, config: Record<string, unknown> | undefined): Promise<void> {
   const { checkAgySettings, checkFolders, checkRunnerConfig } = await import("./acp-checks.ts");
+  const { PROFILE_REL, profilePath, writeAgentProfile } = await import("./acp-profile.ts");
   const { parseConfig, writeJsonAtomic } = await import("./state.ts");
   const { acpStartScript, findAgy, mergeAgentsRules } = await import("./scaffold-acp.ts");
   if (!config) throw new Problem(`No ${paths.config} yet. Run \`npm run setup\` first (Discord, your own bot), then this again.`);
@@ -218,15 +219,20 @@ async function initAntigravity(projectDir: string, paths: { home: string; config
   console.log(`  ${createdRules ? "created" : "updated"} AGENTS.md (the agent-mesh rules, between markers)`);
   writeJsonAtomic(paths.config, newConfig);
   console.log(`  updated ${paths.config}: "agent": "antigravity"${agy ? `, "acp_command": ${agy}` : ""}`);
+  const createdProfile = !fs.existsSync(profilePath(project));
+  writeAgentProfile(project);
+  console.log(`  ${createdProfile ? "wrote" : "checked"} ${PROFILE_REL.join("/")} (the runner's agent: only the file tools)`);
   fs.writeFileSync(startFile, start.content);
   if (process.platform !== "win32") fs.chmodSync(startFile, 0o755);
   console.log(`  wrote ${startFile}`);
   const exclude = path.join(project, ".git/info/exclude");
-  if (createdRules && fs.existsSync(path.dirname(exclude))) {
+  const toExclude = [...(createdRules ? ["/AGENTS.md"] : []), ...(createdProfile ? ["/" + PROFILE_REL.join("/")] : [])];
+  if (toExclude.length && fs.existsSync(path.dirname(exclude))) {
     const current = fs.existsSync(exclude) ? fs.readFileSync(exclude, "utf8") : "";
-    if (!current.split(/\r?\n/).includes("/AGENTS.md")) {
-      fs.writeFileSync(exclude, current + (current && !current.endsWith("\n") ? "\n" : "") + "/AGENTS.md\n");
-      console.log("  added to .git/info/exclude: AGENTS.md");
+    const missing = toExclude.filter((e) => !current.split(/\r?\n/).includes(e));
+    if (missing.length) {
+      fs.writeFileSync(exclude, current + (current && !current.endsWith("\n") ? "\n" : "") + missing.join("\n") + "\n");
+      console.log(`  added to .git/info/exclude: ${missing.map((e) => e.slice(1)).join(", ")}`);
     }
   }
   console.log("");

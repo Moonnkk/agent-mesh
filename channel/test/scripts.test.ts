@@ -6,13 +6,14 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { tempDir } from "./temp-dir.ts";
 
 const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src");
 const run = (script: string, args: string[], input = "") =>
   spawnSync(process.execPath, [path.join(src, script), ...args], { input, encoding: "utf8", timeout: 10_000 });
 
 test("statusline saves rate limits and prints a short line", () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "am-"));
+  const home = tempDir("am-");
   const input = JSON.stringify({
     model: { display_name: "Opus 5.5" },
     context_window: { used_percentage: 12.4 },
@@ -28,7 +29,7 @@ test("statusline saves rate limits and prints a short line", () => {
 });
 
 test("statusline keeps the last usage when limits are missing", () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "am-"));
+  const home = tempDir("am-");
   fs.writeFileSync(path.join(home, "usage.json"), JSON.stringify({ ts: 1 }));
   const r = run("statusline.ts", ["--home", home], JSON.stringify({ model: { display_name: "Sonnet" } }));
   assert.equal(r.stdout.trim(), "Sonnet");
@@ -37,7 +38,7 @@ test("statusline keeps the last usage when limits are missing", () => {
 });
 
 test("hook records busy/idle and never fails", () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "am-"));
+  const home = tempDir("am-");
   assert.equal(run("hook-state.ts", ["busy", "--home", home], "{}").status, 0);
   assert.equal(JSON.parse(fs.readFileSync(path.join(home, "state.json"), "utf8")).state, "busy");
   assert.equal(run("hook-state.ts", ["idle", "--home", home], "{}").status, 0);
