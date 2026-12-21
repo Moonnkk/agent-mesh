@@ -1,0 +1,184 @@
+// Permission policy for an ACP agent driven by the runner (docs/antigravity.md §3.5). Decides every
+// session/request_permission in code, never from chat content. Fails closed: whatever it doesn't
+// recognize is rejected. Shapes are those `agy` 1.6.1 sends (spikes/acp, T3-T16).
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export const MESH_TOOL_NAMES = ["mesh_send", "mesh_history", "agent_status"] as const;
+
+// The tool call inside a permission request or a session/update.
+export type AcpToolCall = {
+  toolCallId?: string;
+  name?: string;
+  args?: Record<string, unknown>;
+  rawInput?: Record<string, unknown>;
+  kind?: string;
+  title?: string;
+  status?: string;
+  _meta?: { antigravity?: { autoReview?: { decision?: string; mode?: string } } };
+};
+
+export type PolicyContext = {
+  sessionId: string;
+  projectRoot: string; // as configured; realpath'd by the policy
+  serverName: string; // this run's random mesh proxy name (AG-M1)
+  writable?: string[]; // protected paths the owner unprotected (acp_writable), relative to the project
+  home?: string; // for tests
+  platform?: NodeJS.Platform; // for tests
+  fsx?: FsLike; // for tests
+};
+
+export type FsLike = {
+  realpathSync(p: string): string;
+  lstatSync(p: string): { isSymbolicLink(): boolean };
+  existsSync(p: string): boolean;
+};
+
+export type Decision = { allow: boolean; label: string; reason: string };
+
+// What the owner sees in the status line ("2 actions were blocked: a shell command, ...").
+const LABELS = {
+  shell: "a shell command",
+  outside: "a file outside the project",
+  protected: "a protected project file",
+  secret: "a secrets file",
+  mcp: "a tool of another server",
+  unknown: "an unknown action",
+};
+
+const PROTECTED_DIRS = new Set([".git", ".gemini", ".agents", ".claude", ".vscode", ".idea"]);
+const PROTECTED_FILES = new Set([".mcp.json", "agents.md", "gemini.md", "claude.md", "package.json"]);
+const PROTECTED_EXT = new Set([".cmd", ".bat", ".ps1", ".sh"]);
+const SECRET_FILE = /^(\.env(\..*)?|.*\.pem|.*\.key|id_[^.]+(\.pub)?|\.npmrc|\.git-credentials)$/i;
+
+// agy sends "C:\\x\\y"; some fields use "/C:/x/y". Anything not absolute is refused.
+export function normalizeAgentPath(p: unknown, platform: NodeJS.Platform = process.platform): string | undefined {
+  if (typeof p !== "string" || !p || p.includes("\0")) return undefined;
+  let s = p;
+  if (platform === "win32" && /^\/[A-Za-z]:[\\/]/.test(s)) s = s.slice(1);
+  const pathMod = platform === "win32" ? path.win32 : path.posix;
+  if (!pathMod.isAbsolute(s)) return undefined;
+  if (platform === "win32" && !/^[A-Za-z]:[\\/]/.test(s)) return undefined; // no UNC, no \\?\ device paths
+  return pathMod.normalize(s);
+}
+
+type Located = { rel: string[] } | { outside: true };
+
+// Where a path lies relative to the project: the realpath of the target (or of its nearest existing parent,
+// for new files) must be inside the realpath of the project, and no existing component below the project
+// may be a symlink or junction (Node reports junctions as symlinks).
+export function locate(target: string, ctx: PolicyContext): Located {
+  const platform = ctx.platform ?? process.platform;
+  const pathMod = platform === "win32" ? path.win32 : path.posix;
+  const fsx = ctx.fsx ?? fs;
+  const fold = (s: string) => (platform === "win32" ? s.toLowerCase() : s);
+  let root: string;
+  try {
+    root = fsx.realpathSync(ctx.projectRoot);
+  } catch {
+    return { outside: true };
+  }
+  // Lexically inside first; ".." can't survive normalize() on an absolute path.
+  const relLex = pathMod.relative(root, target);
+  const relLexAlt = pathMod.relative(ctx.projectRoot, target);
+  const pick = [relLex, relLexAlt].find((r) => r && !r.startsWith("..") && !pathMod.isAbsolute(r));
+  if (relLex === "" || relLexAlt === "") return { outside: true }; // the project folder itself is not a file
+  if (!pick) return { outside: true };
+  const parts = pick.split(/[\\/]+/).filter(Boolean);
+  // Walk the existing components: none may be a link.
+  let cur = root;
+  let existing = root;
+  for (const part of parts) {
+    cur = pathMod.join(cur, part);
+    if (!fsx.existsSync(cur)) break;
+    try {
+      if (fsx.lstatSync(cur).isSymbolicLink()) return { outside: true };
+    } catch {
+      return { outside: true };
+    }
+    existing = cur;
+  }
+  try {
+    const real = fold(fsx.realpathSync(existing));
+    const r = fold(root);
+    if (real !== r && !real.startsWith(r.endsWith(pathMod.sep) ? r : r + pathMod.sep)) return { outside: true };
+  } catch {
+    return { outside: true };
+  }
+  return { rel: parts };
+}
+
+export function isProtected(rel: string[], writable: string[] = [], platform: NodeJS.Platform = process.platform): boolean {
+  const fold = (s: string) => s.toLowerCase();
+  const relStr = rel.map(fold).join("/");
+  for (const w of writable) {
+    const ws = w.split(/[\\/]+/).filter(Boolean).map(fold).join("/");
+    if (ws && (relStr === ws || relStr.startsWith(ws + "/"))) return false;
+  }
+  void platform;
+  if (rel.slice(0, -1).some((d) => PROTECTED_DIRS.has(fold(d)))) return true;
+  const base = fold(rel[rel.length - 1] ?? "");
+  if (PROTECTED_DIRS.has(base) || PROTECTED_FILES.has(base)) return true;
+  return PROTECTED_EXT.has(path.extname(base));
+}
+
+export const isSecretFile = (rel: string[]): boolean => SECRET_FILE.test(rel[rel.length - 1] ?? "");
+
+const EDIT_TOOLS = new Set(["write_file"]);
+const READ_TOOLS = new Set(["read_file"]);
+
+export function decide(toolCall: AcpToolCall | undefined, requestSessionId: unknown, ctx: PolicyContext): Decision {
+  const reject = (label: keyof typeof LABELS, reason: string): Decision => ({ allow: false, label: LABELS[label], reason });
+  if (!toolCall || typeof toolCall !== "object") return reject("unknown", "no tool call in the request");
+  if (requestSessionId !== ctx.sessionId) return reject("unknown", "request for another session");
+  const name = toolCall.name;
+  const args = toolCall.args ?? {};
+
+  if (name === "call_mcp_tool") {
+    const raw = toolCall.rawInput ?? {};
+    const ok =
+      args.ServerName === ctx.serverName &&
+      raw.ServerName === ctx.serverName &&
+      typeof args.ToolName === "string" &&
+      args.ToolName === raw.ToolName &&
+      (MESH_TOOL_NAMES as readonly string[]).includes(args.ToolName);
+    return ok ? { allow: true, label: "", reason: `mesh tool ${args.ToolName}` } : reject("mcp", `MCP call to ${String(args.ServerName)}/${String(args.ToolName)}`);
+  }
+  if (name === "run_command") return reject("shell", "shell commands are off in v1");
+  if (typeof name === "string" && (READ_TOOLS.has(name) || EDIT_TOOLS.has(name))) {
+    const target = normalizeAgentPath(args.Path, ctx.platform);
+    const rawTarget = normalizeAgentPath(toolCall.rawInput?.Path, ctx.platform);
+    if (!target || (toolCall.rawInput && rawTarget !== target)) return reject("unknown", "missing or odd path");
+    const where = locate(target, ctx);
+    if ("outside" in where) return reject("outside", "outside the project");
+    if (READ_TOOLS.has(name)) {
+      if (isSecretFile(where.rel)) return reject("secret", "secrets file");
+      return { allow: true, label: "", reason: "read inside the project" };
+    }
+    if (isProtected(where.rel, ctx.writable, ctx.platform)) return reject("protected", "protected path");
+    return { allow: true, label: "", reason: "edit inside the project" };
+  }
+  return reject("unknown", `unknown tool ${JSON.stringify(name)}`);
+}
+
+// Tool calls agy runs without asking that are fine: reads of its own MCP schema cache (T3).
+export function unaskedIsFine(toolCall: AcpToolCall, ctx: Pick<PolicyContext, "home" | "platform" | "fsx">): boolean {
+  if (toolCall.name !== "read_file") return false;
+  const platform = ctx.platform ?? process.platform;
+  const pathMod = platform === "win32" ? path.win32 : path.posix;
+  const target = normalizeAgentPath(toolCall.args?.Path, platform);
+  if (!target) return false;
+  const cache = pathMod.join(ctx.home ?? os.homedir(), ".gemini", "antigravity-cli", "mcp");
+  const where = locate(target, { sessionId: "", serverName: "", projectRoot: cache, platform, fsx: ctx.fsx });
+  return "rel" in where;
+}
+
+// Picks the answer to a permission request: allow_once for allow (never allow_always, which may be saved as a
+// rule), reject_once for reject; no matching option means "cancelled".
+export function permissionOutcome(options: unknown, allow: boolean): { outcome: "selected"; optionId: string } | { outcome: "cancelled" } {
+  const list = Array.isArray(options) ? options : [];
+  const want = allow ? "allow_once" : "reject_once";
+  const opt = list.find((o) => o && typeof o === "object" && o.kind === want && typeof o.optionId === "string");
+  return opt ? { outcome: "selected", optionId: opt.optionId } : { outcome: "cancelled" };
+}
