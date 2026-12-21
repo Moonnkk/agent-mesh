@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
-import { paths } from "./state.ts";
+import { paths, readJsonOrUndefined } from "./state.ts";
 
 export function ask(question: string, { hidden = false, fallback = "" } = {}): Promise<string> {
   return new Promise((resolve) => {
@@ -55,7 +55,14 @@ export const homeFlag = () => (process.env.AGENT_MESH_HOME ? ` --home "${paths.h
 // With a `defaultFolder`, Enter takes it and "skip" skips.
 export async function prepareProject(defaultFolder?: string): Promise<boolean> {
   if (!process.stdin.isTTY) return false;
-  console.log("\nWhich project folder does this agent work in? It gets the channel, statusline, hooks, rules and a start script.");
+  // `npm run setup -- --agent antigravity` (or a config.json that says so): init-project prepares an Antigravity agent.
+  const agentFlag = process.argv.indexOf("--agent");
+  const antigravity = (agentFlag >= 0 && process.argv[agentFlag + 1] === "antigravity") || readJsonOrUndefined<{ agent?: string }>(paths.config)?.agent === "antigravity";
+  console.log(
+    antigravity
+      ? "\nWhich project folder does this Antigravity agent work in? It gets the rules in AGENTS.md; the start script goes into the bot's state folder."
+      : "\nWhich project folder does this agent work in? It gets the channel, statusline, hooks, rules and a start script.",
+  );
   const folder = defaultFolder
     ? await ask(`Project folder [${defaultFolder}] ("skip" to skip): `, { fallback: defaultFolder })
     : await ask("Project folder (Enter to skip): ");
@@ -67,6 +74,10 @@ export async function prepareProject(defaultFolder?: string): Promise<boolean> {
   }
   console.log("");
   const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "init-project.ts");
-  const result = spawnSync(process.execPath, [script, projectDir, ...(process.env.AGENT_MESH_HOME ? ["--home", paths.home] : [])], { stdio: "inherit" });
+  const result = spawnSync(
+    process.execPath,
+    [script, projectDir, ...(process.env.AGENT_MESH_HOME ? ["--home", paths.home] : []), ...(antigravity ? ["--agent", "antigravity"] : [])],
+    { stdio: "inherit" },
+  );
   return result.status === 0;
 }

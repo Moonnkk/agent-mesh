@@ -157,11 +157,11 @@ The runner, ACP client, tool bridge and proxy were run against the real `agy acp
 
 ## 5. Setup
 
-`npm run setup` stays as it is (bot token, invite, server and channel by name, owner allowlist). New:
+`npm run setup` stays as it is (bot token, invite, server and channel by name, owner allowlist); `npm run setup -- --agent antigravity` only changes its last step, preparing the project. New:
 
-- `npm run init-project -- <folder> --agent antigravity` adds the mesh rules to the project's `AGENTS.md` (between markers) and writes `start-agent.cmd` / `start-agent.sh` **into the state folder, not the project** (the agent can write the project; AG-H1). It runs the runner with `--project <folder>`.
-- Setup asks once whether to add deny rules for the state folder to Antigravity's settings (`~/.gemini/antigravity-cli/settings.json`, global), shows the exact rules, and only writes them on yes. That protects the token in the owner's own interactive `agy` sessions too, not only through the runner.
-- Signing in: if the Antigravity app is signed in, `agy` uses that account (seen in the spike); otherwise setup tells the owner to run `agy login` once. Setup never handles the Google sign-in.
+- `npm run init-project -- <folder> --agent antigravity` adds the mesh rules ([agents/antigravity.md](../agents/antigravity.md)) to the project's `AGENTS.md` (between markers), finds `agy.exe` (resolving the winget link) and sets `agent` and `acp_command` in `config.json`, and writes `start-agent.cmd` / `start-agent.sh` **into the state folder, not the project** (the agent can write the project; AG-H1). The script runs the runner with absolute paths and `--project <folder>`. At the end it runs the runner's start checks and lists what would be refused.
+- Not built: deny rules for the state folder in Antigravity's own settings, for the owner's interactive `agy` sessions. The format of `agy`'s deny rules isn't verified, and the runner doesn't need them (its policy rejects reads outside the project). Later, if wanted.
+- Signing in: if the Antigravity app is signed in, `agy` uses that account (seen in the spike); otherwise `init-project` tells the owner to run `agy` once and sign in. Setup never handles the Google sign-in.
 
 ## 6. Security
 
@@ -217,7 +217,7 @@ Mention abuse: Discord sends use `allowedMentions.parse: []`, and recipients are
 | A1 | `startMesh` core split out of `index.ts` (`mesh.ts`) | Done: Claude channel unchanged, all tests green |
 | A2 | `acp-client.ts`, `acp-policy.ts` | Done (unit tests); live checks move to A3: Unit tests against a fake ACP agent: prompts, chunks, stop reasons, the §3.5 policy table (incl. junctions, unknown tools, shadowed server names), unasked tool calls, exit and restart. Live checks: edit tool names besides `write_file`, junctions, pipe key not stored |
 | A3 | `acp-runner.ts`: queue, auto-reply, tool bridge, sessions, heartbeats, single-user check | Done: unit tests, and a live run against `agy` without Discord (§3.8). The run with a Discord mention comes with A4's setup |
-| A4 | `init-project --agent antigravity`, SETUP.md, HANDOFF | A fresh setup on the laptop works end to end |
+| A4 | `init-project --agent antigravity`, SETUP.md, HANDOFF | Built and unit-tested; done when a fresh setup works end to end with a Discord mention (the open live run) |
 | A5 (later) | Shell commands: allowlist or owner approval from Discord | Own design and security review |
 
 ## 8. Open questions
