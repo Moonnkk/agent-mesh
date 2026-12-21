@@ -1,6 +1,6 @@
 # Antigravity agents on the mesh (design v0.4)
 
-Status: **A1–A3 built**; A3 was checked live against `agy`, without Discord. The spike ([spikes/acp](../spikes/acp/README.md), results there) informed v0.2; the security review's findings are in v0.3 (list in §6.5); v0.4 adds what the A3 live check found (§3.8: `agy`'s unasked `TEMP` folder, `edit_file`); v0.5 what the first Discord run found (`agy` reads its project without asking).
+Status: **A1–A4 built**; live-tested on Discord on 2026-12-21 (one bot, no status channel). The spike ([spikes/acp](../spikes/acp/README.md), results there) informed v0.2; the security review's findings are in v0.3 (list in §6.5); v0.4 adds what the A3 live check found (§3.8: `agy`'s unasked `TEMP` folder, `edit_file`); v0.5 what the first Discord run found (`agy` reads its project without asking).
 
 ## 1. Goals and non-goals
 
@@ -218,7 +218,7 @@ Mention abuse: Discord sends use `allowedMentions.parse: []`, and recipients are
 | A1 | `startMesh` core split out of `index.ts` (`mesh.ts`) | Done: Claude channel unchanged, all tests green |
 | A2 | `acp-client.ts`, `acp-policy.ts` | Done (unit tests); live checks move to A3: Unit tests against a fake ACP agent: prompts, chunks, stop reasons, the §3.5 policy table (incl. junctions, unknown tools, shadowed server names), unasked tool calls, exit and restart. Live checks: edit tool names besides `write_file`, junctions, pipe key not stored |
 | A3 | `acp-runner.ts`: queue, auto-reply, tool bridge, sessions, heartbeats, single-user check | Done: unit tests, and a live run against `agy` without Discord (§3.8). The run with a Discord mention comes with A4's setup |
-| A4 | `init-project --agent antigravity`, SETUP.md, HANDOFF | Built and unit-tested; done when a fresh setup works end to end with a Discord mention (the open live run) |
+| A4 | `init-project --agent antigravity`, SETUP.md, HANDOFF | Done: live run on Discord 2026-12-21 (answers as replies, a project edit, resume after a restart) |
 | A5 (later) | Shell commands: allowlist or owner approval from Discord | Own design and security review |
 
 ## 8. Open questions

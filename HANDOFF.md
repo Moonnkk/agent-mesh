@@ -1,6 +1,6 @@
 # Handoff: where we left off
 
-Last updated: 2026-12-21 (laptop). **Everything is merged on `main`** (channel 0.9.0, 255 tests, CI green on Ubuntu and Windows), except the A4 branch while its PR is open. New since 2026-12-20: Antigravity agents (item 9 in Next steps).
+Last updated: 2026-12-21 (laptop). **Everything is merged on `main`** (channel 0.9.0, 255 tests, CI green on Ubuntu and Windows), No open feature branches. New since 2026-12-20: Antigravity agents, live-tested on Discord (item 9 in Next steps).
 
 **⚠️ The repo was re-created on 2026-12-20 with a rewritten history** (no private data; the code didn't change). Same URL, `github.com/Moonnkk/agent-mesh`, now public; the old repo with all PRs is the private `Moonnkk/agent-mesh-archive`. A clone from before that date must switch once, see [Switching an old clone](#switching-an-old-clone). Never push an old branch or commit: it would bring the old history back.
 
@@ -137,13 +137,9 @@ Write the results into the status table above.
 8. **When the build is finished:** add a `LICENSE` (see [Public repo](#public-repo)).
 9. **Antigravity agents (personal use):** built (A1–A4, design [docs/antigravity.md](docs/antigravity.md) v0.4, setup in [SETUP.md](SETUP.md#antigravity-agent-discord)). For the owner only, on the consumer Google plan: no API key, keep the single-user check. Never use `agy` `auto` mode or `--dangerously-skip-permissions`.
    - Done: the runner was checked against the real `agy` 1.6.1 without Discord (§3.8 there). The checks covered auto-reply, mesh tools through the proxy, `write_file` and `edit_file`, blocked shell commands, and blocked reads outside the project. Finding: `agy` reads and writes its `TEMP` folder without asking, so each start gets an empty one of its own.
-   - **Open: the first live run on Discord.** `npm run setup -- --agent antigravity` for a bot of its own (own state folder), then the start script from the state folder, then mention it. Check that:
-     - the answer arrives as a reply;
-     - a request to run a shell command gets "Blocked by the runner: a shell command.";
-     - the status channel shows busy/idle;
-     - `Ctrl+C` posts offline;
-     - a restart resumes the session (`--new-session` starts fresh);
-     - an Antigravity agent and a Claude Code agent on one machine don't share a state folder.
+   - Done 2026-12-21: **live run on Discord** with the existing bot, switched to Antigravity for the test and back afterwards. It explained a file, fixed a bug in it (the edit asked and was allowed), declined `npm test` by itself (so the runner's shell block wasn't hit live; it was in the check without Discord), answered every mention as a reply, and resumed its conversation after a restart.
+   - Found in that run and fixed (PR #6): `agy` 1.6.1 reads files inside its project **without asking**. The runner had taken that for a violation and ended every session that read code. Now an unasked read is fine only if the policy would have allowed it.
+   - Still open: a status channel (busy/idle heartbeats, offline on `Ctrl+C`), and an Antigravity bot next to a Claude Code bot on one machine (each with its own state folder).
 
 **Live testing on the PC:** `sandbox/m1-test/` is gitignored. Its `.mcp.json` points the channel at `C:/Users/<you>/.agent-mesh-spike-2`, and `.claude/settings.json` has the tool permissions, statusline and hooks. Start Claude there with `.\start-claude.cmd`, which calls the winget-installed CLI (not on PATH). Don't use a `.ps1` script: the PowerShell execution policy blocks it.
 
