@@ -1,6 +1,6 @@
 # Handoff: where we left off
 
-Last updated: 2026-12-20 (laptop). **Everything is merged on `main`** (channel 0.8.0, 201 tests, CI green on Ubuntu and Windows). No open feature branches.
+Last updated: 2026-12-21 (laptop). **Everything is merged on `main`** (channel 0.9.0, 255 tests, CI green on Ubuntu and Windows), except the A4 branch while its PR is open. New since 2026-12-20: Antigravity agents (item 9 in Next steps).
 
 **⚠️ The repo was re-created on 2026-12-20 with a rewritten history** (no private data; the code didn't change). Same URL, `github.com/Moonnkk/agent-mesh`, now public; the old repo with all PRs is the private `Moonnkk/agent-mesh-archive`. A clone from before that date must switch once, see [Switching an old clone](#switching-an-old-clone). Never push an old branch or commit: it would bring the old history back.
 
@@ -135,7 +135,15 @@ Write the results into the status table above.
 6. **Live-test M4** with two bots on two accounts, following the test plan in [agents/README.md](agents/README.md). This needs a second bot (e.g. on the laptop or a friend's machine), both rooms, and a test repository both can push to. Tune the rule texts in `agents/` from what the agents actually do.
 7. Optional: test **rebuilding a bot** (new login → `SPIKE_RECOVERY_KEY=… npm run spike`), and run the spike on the laptop with its own bot (e.g. `@claude-laptop`).
 8. **When the build is finished:** add a `LICENSE` (see [Public repo](#public-repo)).
-9. **Antigravity agents (personal use):** the design in [docs/antigravity.md](docs/antigravity.md) is reviewed (v0.3) and ready to build in milestones A1–A4. Spike results: [spikes/acp/README.md](spikes/acp/README.md). For the owner only, on the consumer Google plan: no API key, keep the single-user check.
+9. **Antigravity agents (personal use):** built (A1–A4, design [docs/antigravity.md](docs/antigravity.md) v0.4, setup in [SETUP.md](SETUP.md#antigravity-agent-discord)). For the owner only, on the consumer Google plan: no API key, keep the single-user check. Never use `agy` `auto` mode or `--dangerously-skip-permissions`.
+   - Done: the runner was checked against the real `agy` 1.6.1 without Discord (§3.8 there). The checks covered auto-reply, mesh tools through the proxy, `write_file` and `edit_file`, blocked shell commands, and blocked reads outside the project. Finding: `agy` reads and writes its `TEMP` folder without asking, so each start gets an empty one of its own.
+   - **Open: the first live run on Discord.** `npm run setup -- --agent antigravity` for a bot of its own (own state folder), then the start script from the state folder, then mention it. Check that:
+     - the answer arrives as a reply;
+     - a request to run a shell command gets "Blocked by the runner: a shell command.";
+     - the status channel shows busy/idle;
+     - `Ctrl+C` posts offline;
+     - a restart resumes the session (`--new-session` starts fresh);
+     - an Antigravity agent and a Claude Code agent on one machine don't share a state folder.
 
 **Live testing on the PC:** `sandbox/m1-test/` is gitignored. Its `.mcp.json` points the channel at `C:/Users/<you>/.agent-mesh-spike-2`, and `.claude/settings.json` has the tool permissions, statusline and hooks. Start Claude there with `.\start-claude.cmd`, which calls the winget-installed CLI (not on PATH). Don't use a `.ps1` script: the PowerShell execution policy blocks it.
 

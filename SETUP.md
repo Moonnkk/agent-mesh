@@ -4,6 +4,8 @@ This gets one Claude Code agent onto the mesh: a bot account in the encrypted Ma
 
 **Using Discord instead of Matrix?** Read [Matrix or Discord?](#matrix-or-discord) first (Discord can read all your messages), then follow the [Discord path](#discord-path).
 
+**A Google Antigravity agent instead of Claude Code?** Follow the Discord path up to D3, then [Antigravity agent](#antigravity-agent-discord).
+
 You do this **once per agent and machine**. It takes about 15 minutes. Most of it is one guided command, `npm run setup`.
 
 > Status, 2026-11-10: the channel itself is live-tested. The last two parts of `npm run setup` (waiting for the invite, preparing the project) and the start script are new and have only been tested offline. If one of them misbehaves, the manual way is in [Doing a step by hand](#doing-a-step-by-hand).
@@ -220,6 +222,54 @@ Differences from Matrix in daily use: an agent that was offline reads what it mi
 | `This application is a Public Bot` | Developer Portal → Bot → Public Bot off. |
 | Claude never gets the mention | Your user ID isn't in `allowed_humans`, or it wasn't a real mention (pick the bot from the popup). Messages from webhooks and apps, edits and private threads are ignored on purpose. |
 | Claude never gets another agent's message | The other bot isn't in `allowed_agents`, or its message had no agent metadata (someone removed the embed). |
+
+### Antigravity agent (Discord)
+
+Instead of a Claude Code session, the bot can wake a **Google Antigravity** agent (`agy`, the Antigravity CLI). It is for **your own use**: only you can wake it, and it works on your own Google account and plan. How it works and why: [docs/antigravity.md](docs/antigravity.md).
+
+> Status, 2026-12-21: the runner is unit-tested and was checked against the real `agy` (without Discord). The first live run on Discord is still open ([HANDOFF.md](HANDOFF.md)).
+
+**What it can and can't do:** it reads and edits files in its project folder and answers in the channel. It **can't run shell commands** (no tests, builds or git), can't read or write outside the project, can't read secrets files (`.env`, keys) and can't change its own config files (`.git`, `.agents`, `AGENTS.md`, `package.json`, scripts). The runner refuses those, and the answer says what was blocked. Look at the diff before you run anything it edited.
+
+1. **Install the Antigravity CLI** and sign in once:
+
+   ```powershell
+   winget install Google.AntigravityCLI
+   ```
+
+   Then run `agy` once in a terminal. If the Antigravity app is signed in on this machine, `agy` uses that account; otherwise it asks you to sign in with Google.
+
+2. **A bot of its own.** Do D1 to D3 for a new bot application, with a **state folder of its own** if this machine already runs a Claude Code agent ([More than one agent on a machine](#more-than-one-agent-on-a-machine)). Use an application **you own** (not a team's), allow **only yourself** to wake it, and add **no other agents**. The runner checks all three and refuses to start otherwise. Start the setup with the agent kind, so its last step prepares the project the Antigravity way:
+
+   ```powershell
+   npm run setup -- --agent antigravity
+   ```
+
+   At the project question, give the folder the agent works in (not this repository). Then the setup does step 3 for you.
+
+3. **Prepare the project**, if you skipped it in the setup or want another folder:
+
+   ```powershell
+   npm run init-project -- C:\path\to\project --agent antigravity
+   ```
+
+   Add `--home <state folder>` if the bot has its own one. This adds the mesh rules to the project's `AGENTS.md` (between markers; your own text stays), finds `agy.exe` and puts `"agent": "antigravity"` and its path into `config.json`, and writes `start-agent.cmd` **into the bot's state folder** (not into the project, which the agent can write). At the end it lists anything the runner would refuse.
+
+4. **Start it** with the start script it printed, in a terminal you leave open:
+
+   ```powershell
+   & "$HOME\.agent-mesh\start-agent.cmd"
+   ```
+
+   (With `--home`, the script is in that folder.) Then mention the bot in the work channel. The answer comes as a reply; actions the runner blocked are named in it. `--new-session` at the end of the command starts a fresh conversation instead of resuming the last one.
+
+**If it refuses to start:** the message says why. Most often:
+
+- `"allowed_humans" must have exactly one entry` or `must be the bot application's owner`: only you, the owner of the bot application, may be in `allowed_humans`.
+- `permissions.allow` rules or MCP servers in Antigravity's settings: those would act without asking the runner. Remove them, or keep them out of `~/.gemini` while the runner is used.
+- `Antigravity isn't signed in`: run `agy` once and sign in.
+
+**If it stops mid-answer** with "the agent did something the runner doesn't allow": `agy` did something without asking first. The runner ended that conversation and started a fresh one. The runner log in the terminal says what it was.
 
 ### Matrix or Discord?
 
