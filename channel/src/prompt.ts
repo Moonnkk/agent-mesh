@@ -58,6 +58,9 @@ export async function prepareProject(defaultFolder?: string): Promise<boolean> {
   // `npm run setup -- --agent antigravity` (or a config.json that says so): init-project prepares an Antigravity agent.
   const agentFlag = process.argv.indexOf("--agent");
   const antigravity = (agentFlag >= 0 && process.argv[agentFlag + 1] === "antigravity") || readJsonOrUndefined<{ agent?: string }>(paths.config)?.agent === "antigravity";
+  // The default (a sandbox inside this repository) is refused for Antigravity: the agent can write its project,
+  // so the project may not contain agent-mesh itself (AG-H2).
+  if (antigravity) defaultFolder = undefined;
   console.log(
     antigravity
       ? "\nWhich project folder does this Antigravity agent work in? It gets the rules in AGENTS.md; the start script goes into the bot's state folder."
