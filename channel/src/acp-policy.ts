@@ -49,7 +49,7 @@ const LABELS = {
   unknown: "an unknown action",
 };
 
-const PROTECTED_DIRS = new Set([".git", ".gemini", ".agents", ".claude", ".vscode", ".idea"]);
+const PROTECTED_DIRS = new Set([".git", ".gemini", ".agents", ".agent", "_agents", "_agent", ".claude", ".vscode", ".idea"]);
 const PROTECTED_FILES = new Set([".mcp.json", "agents.md", "gemini.md", "claude.md", "package.json"]);
 const PROTECTED_EXT = new Set([".cmd", ".bat", ".ps1", ".sh"]);
 const SECRET_FILE = /^(\.env(\..*)?|.*\.pem|.*\.key|id_[^.]+(\.pub)?|\.npmrc|\.git-credentials)$/i;

@@ -229,7 +229,7 @@ Instead of a Claude Code session, the bot can wake a **Google Antigravity** agen
 
 > Status, 2026-12-21: live-tested on Discord with one bot. It answered as replies, edited a project file, declined a shell command and resumed its conversation after a restart. Not tried yet: a status channel and a second agent next to it.
 
-**What it can and can't do:** it reads and edits files in its project folder and answers in the channel. It **can't run shell commands** (no tests, builds or git), can't read or write outside the project, can't read secrets files (`.env`, keys) and can't change its own config files (`.git`, `.agents`, `AGENTS.md`, `package.json`, scripts). The runner refuses those, and the answer says what was blocked. Look at the diff before you run anything it edited.
+**What it can and can't do:** it reads and edits files in its project folder and answers in the channel. It **can't run shell commands** (no tests, builds or git), has no web search or subagents, can't list or search the project (ask about files by name), can't read or write outside the project, can't read secrets files (`.env`, keys) and can't change its own config files (`.git`, `.agents`, `AGENTS.md`, `package.json`, scripts). The runner refuses those, and the answer says what was blocked. Look at the diff before you run anything it edited.
 
 1. **Install the Antigravity CLI** and sign in once:
 
@@ -253,7 +253,7 @@ Instead of a Claude Code session, the bot can wake a **Google Antigravity** agen
    npm run init-project -- C:\path\to\project --agent antigravity
    ```
 
-   Add `--home <state folder>` if the bot has its own one. This adds the mesh rules to the project's `AGENTS.md` (between markers; your own text stays), finds `agy.exe` and puts `"agent": "antigravity"` and its path into `config.json`, and writes `start-agent.cmd` **into the bot's state folder** (not into the project, which the agent can write). At the end it lists anything the runner would refuse.
+   Add `--home <state folder>` if the bot has its own one. This adds the mesh rules to the project's `AGENTS.md` (between markers; your own text stays), finds `agy.exe` and puts `"agent": "antigravity"` and its path into `config.json`, writes `.agents/agents/agent-mesh.md` (the runner's own Antigravity agent with only the file tools; kept out of git) and writes `start-agent.cmd` **into the bot's state folder** (not into the project, which the agent can write). At the end it lists anything the runner would refuse.
 
 4. **Start it** with the start script it printed, in a terminal you leave open:
 
@@ -266,7 +266,8 @@ Instead of a Claude Code session, the bot can wake a **Google Antigravity** agen
 **If it refuses to start:** the message says why. Most often:
 
 - `"allowed_humans" must have exactly one entry` or `must be the bot application's owner`: only you, the owner of the bot application, may be in `allowed_humans`.
-- `permissions.allow` rules or MCP servers in Antigravity's settings: those would act without asking the runner. Remove them, or keep them out of `~/.gemini` while the runner is used.
+- `permissions.allow` rules, MCP servers, hooks, plugins or other agent files in Antigravity's config (`~/.gemini/config`, or `.agents/` and similar folders in the project and above it): those would act without asking the runner. The message names the file. Remove them, or keep them out of `~/.gemini` while the runner is used.
+- `Antigravity didn't load the runner's restricted agent`: `.agents/agents/agent-mesh.md` in the project is missing or unreadable, or another agent file replaces it. The runner rewrites the file at every start, so this usually means another file overrides it.
 - `Antigravity isn't signed in`: run `agy` once and sign in.
 
 **If it stops mid-answer** with "the agent did something the runner doesn't allow": `agy` did something without asking first. The runner ended that conversation and started a fresh one. The runner log in the terminal says what it was.

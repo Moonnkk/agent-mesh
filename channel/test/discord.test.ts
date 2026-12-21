@@ -23,6 +23,7 @@ import type { Inbound } from "../src/filter.ts";
 import { parseConfig, type DiscordCreds, type MatrixCreds } from "../src/state.ts";
 import { buildHeartbeat, type Heartbeat } from "../src/status.ts";
 import { openTransport, type Transport } from "../src/transport.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const NOW = Date.UTC(2026, 10, 25, 12, 0, 0);
 const HOUR = 3600_000;
@@ -233,7 +234,7 @@ type Setup = {
 };
 
 function tempCursorFile(content?: unknown): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mesh-discord-"));
+  const dir = tempDir("mesh-discord-");
   const file = path.join(dir, "discord-cursors.json");
   if (content !== undefined) fs.writeFileSync(file, JSON.stringify(content));
   return file;

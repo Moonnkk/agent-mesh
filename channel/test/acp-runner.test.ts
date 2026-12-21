@@ -5,10 +5,11 @@ import path from "node:path";
 import { after, test } from "node:test";
 import type { ToolCallResult } from "../src/acp-bridge.ts";
 import type { TurnResult } from "../src/acp-client.ts";
-import { AcpRunner, blockedLine, foldQueue, splitAnswer, type AgentLike, type RunnerOptions } from "../src/acp-runner.ts";
+import { AcpRunner, blockedLine, foldQueue, removeStaleTemps, splitAnswer, type AgentLike, type RunnerOptions } from "../src/acp-runner.ts";
 import type { ChannelPayload } from "../src/format.ts";
+import { tempDir } from "./temp-dir.ts";
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "acp-runner-"));
+const tmp = tempDir("acp-runner-");
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 let n = 0;
 const sessionFile = () => path.join(tmp, `session-${++n}.json`);
@@ -246,6 +247,14 @@ test("restarts with backoff after an exit or failed start; stops for good on a s
   await g.runner.start();
   assert.match(gaveUp, /agy.*sign in/);
   assert.equal(g.sleeps.length, 0);
+
+  // A start problem that retrying won't fix (agy ignored the restricted agent): stop, no retry.
+  let fatal = "";
+  const fatalError = Object.assign(new Error("Antigravity didn't load the runner's restricted agent"), { fatal: true });
+  const h = setup({ agents: [], startErrors: [fatalError], over: { onGiveUp: (r) => (fatal = r) } });
+  await h.runner.start();
+  assert.match(fatal, /^The runner stops: Antigravity didn't load/);
+  assert.equal(h.sleeps.length, 0);
 });
 
 test("stop() ends the agent and no restart follows", async () => {
@@ -257,4 +266,15 @@ test("stop() ends the agent and no restart follows", async () => {
   await tick();
   assert.equal(a.stopped, true);
   assert.equal(resumeIds.length, 1);
+});
+
+test("stale agent TEMP folders: removed when their runner is gone, kept while it runs", () => {
+  const dir = tempDir("acp-temps-");
+  for (const n of ["agent-mesh-acp-111-aaaaaa", "agent-mesh-acp-222-bbbbbb", `agent-mesh-acp-${process.pid}-cccccc`, "agent-mesh-acp-dddddd", "other-111-x"]) {
+    fs.mkdirSync(path.join(dir, n));
+  }
+  fs.writeFileSync(path.join(dir, "agent-mesh-acp-111-aaaaaa", "scratch.txt"), "x");
+  const removed = removeStaleTemps(dir, (pid) => pid === 222);
+  assert.deepEqual(removed, ["agent-mesh-acp-111-aaaaaa"]);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["agent-mesh-acp-222-bbbbbb", `agent-mesh-acp-${process.pid}-cccccc`, "agent-mesh-acp-dddddd", "other-111-x"].sort());
 });

@@ -4,8 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { tempDir } from "./temp-dir.ts";
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), "mesh-test-"));
+const home = tempDir("mesh-test-");
 process.env.AGENT_MESH_HOME = home;
 const { startMesh, ConfigError } = await import("../src/mesh.ts");
 const { paths } = await import("../src/state.ts");

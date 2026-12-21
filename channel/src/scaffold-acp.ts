@@ -61,6 +61,13 @@ export function acpStartScript(platform: string, o: { node: string; runner: stri
     const lines = [
       "@echo off",
       `rem Starts this bot's Antigravity agent for ${o.project}. ${ACP_START_MARKER}.`,
+      // On Ctrl+C cmd asks "Terminate batch job (Y/N)?" and waits. Run the rest again with input from NUL, so the
+      // question answers itself. The runner doesn't read its input.
+      "if not defined AGENT_MESH_NO_PROMPT (",
+      '  set "AGENT_MESH_NO_PROMPT=1"',
+      '  call "%~f0" %* <nul',
+      "  goto :eof",
+      ")",
       `set "AGENT_MESH_HOME=${o.stateDir}"`,
       `"${o.node}" "${o.runner}" --project "${o.project}" %*`,
     ];

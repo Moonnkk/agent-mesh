@@ -2,6 +2,7 @@
 // found, in words the owner can act on; any problem stops the runner. Pure apart from reading files.
 import fs from "node:fs";
 import path from "node:path";
+import { PROFILE_REL } from "./acp-profile.ts";
 import type { Config } from "./state.ts";
 
 // §4 / §6.1: one owner, nobody else can wake it, Discord only in v1, agy by absolute path (AG-H2).
@@ -78,16 +79,41 @@ function readJsonFile(file: string): { ok: true; value: any } | { ok: false; err
   }
 }
 
-// AG-H3: allow rules and extra MCP servers in Antigravity's own config would act in runner sessions without
-// asking. Global files under ~/.gemini and project ones under .agents/ and .gemini/.
+// The folders agy reads customizations from: the global ~/.gemini/config, and in the project (and every folder
+// above it up to the repository root) .agents/, .agent/, _agents/ and _agent/, plus .gemini/.
+export const CUSTOMIZATION_DIRS = [".agents", ".agent", "_agents", "_agent"] as const;
+
+function projectRoots(project: string): string[] {
+  const roots: string[] = [];
+  let dir = project;
+  for (let i = 0; i < 40; i++) {
+    roots.push(dir);
+    if (fs.existsSync(path.join(dir, ".git"))) return roots;
+    const up = path.dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  return [project]; // not in a repository: agy only looks at the project folder itself
+}
+
+const listDir = (dir: string): string[] => {
+  try {
+    return fs.readdirSync(dir).filter((n) => n !== ".DS_Store");
+  } catch {
+    return [];
+  }
+};
+
+// AG-H3: Antigravity's own config must not act in runner sessions without asking. Refused: allow rules, extra MCP
+// servers, hooks (they run commands), plugins (they bundle MCP servers and hooks), and agent files other than the
+// runner's own (one could replace it, see acp-profile.ts).
 export function checkAgySettings(f: { geminiHome: string; project: string }): string[] {
   const problems: string[] = [];
-  const settings = [
-    path.join(f.geminiHome, "antigravity-cli", "settings.json"),
-    path.join(f.project, ".agents", "settings.json"),
-    path.join(f.project, ".gemini", "settings.json"),
-  ];
-  const mcp = [path.join(f.geminiHome, "config", "mcp_config.json"), path.join(f.project, ".agents", "mcp_config.json"), path.join(f.project, ".gemini", "mcp_config.json")];
+  const global = path.join(f.geminiHome, "config");
+  const local = projectRoots(f.project).flatMap((root) => [...CUSTOMIZATION_DIRS, ".gemini"].map((d) => path.join(root, d)));
+  const ownProfile = path.join(f.project, ...PROFILE_REL);
+
+  const settings = [path.join(f.geminiHome, "antigravity-cli", "settings.json"), ...local.map((d) => path.join(d, "settings.json"))];
   for (const file of settings) {
     const r = readJsonFile(file);
     if (!r) continue;
@@ -100,16 +126,23 @@ export function checkAgySettings(f: { geminiHome: string; project: string }): st
       problems.push(`${file} has ${allow.length} "permissions.allow" rule(s). They would let the agent act without asking the runner. Remove them, or use another Antigravity profile for your own sessions.`);
     }
   }
-  for (const file of mcp) {
-    const r = readJsonFile(file);
-    if (!r) continue;
-    if (!r.ok) {
-      problems.push(`${file} isn't valid JSON (${r.error}), so its MCP servers can't be checked.`);
-      continue;
-    }
-    const servers = r.value?.mcpServers;
+  for (const dir of [global, ...local]) {
+    const mcp = readJsonFile(path.join(dir, "mcp_config.json"));
+    if (mcp && !mcp.ok) problems.push(`${path.join(dir, "mcp_config.json")} isn't valid JSON (${mcp.error}), so its MCP servers can't be checked.`);
+    const servers = mcp?.ok ? mcp.value?.mcpServers : undefined;
     const names = servers && typeof servers === "object" ? Object.keys(servers) : [];
-    if (names.length) problems.push(`${file} configures MCP server(s) ${names.join(", ")}. Antigravity starts them in every session, also the runner's. Remove them for the runner.`);
+    if (names.length) problems.push(`${path.join(dir, "mcp_config.json")} configures MCP server(s) ${names.join(", ")}. Antigravity starts them in every session, also the runner's. Remove them for the runner.`);
+
+    const hooks = readJsonFile(path.join(dir, "hooks.json"));
+    if (hooks && (!hooks.ok || (hooks.value && typeof hooks.value === "object" && Object.keys(hooks.value).length))) {
+      problems.push(`${path.join(dir, "hooks.json")} defines Antigravity hooks. They run commands in every session, also the runner's, without asking it. Remove them for the runner.`);
+    }
+    const plugins = listDir(path.join(dir, "plugins"));
+    if (plugins.length) problems.push(`${path.join(dir, "plugins")} has Antigravity plugins (${plugins.join(", ")}). They can bring MCP servers and hooks into the runner's sessions. Remove them for the runner.`);
+    if (fs.existsSync(path.join(dir, "plugins.json"))) problems.push(`${path.join(dir, "plugins.json")} declares Antigravity plugins. They can bring MCP servers and hooks into the runner's sessions. Remove it for the runner.`);
+
+    const agents = listDir(path.join(dir, "agents")).map((n) => path.join(dir, "agents", n)).filter((p) => p !== ownProfile);
+    if (agents.length) problems.push(`Antigravity agent file(s) ${agents.join(", ")}. One could replace the runner's restricted agent. Remove them for the runner.`);
   }
   return problems;
 }

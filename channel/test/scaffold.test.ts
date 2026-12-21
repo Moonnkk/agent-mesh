@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { tempDir } from "./temp-dir.ts";
 import {
   findClaude,
   isOldMeshServer,
@@ -23,7 +24,7 @@ import {
 } from "../src/scaffold.ts";
 
 const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/init-project.ts");
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "am-init-"));
+const tmp = () => tempDir("am-init-");
 const run = (args: string[]) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8", timeout: 10_000, env: { ...process.env, AGENT_MESH_HOME: "" } });
 const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf8"));
 

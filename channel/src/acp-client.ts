@@ -4,7 +4,13 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import readline from "node:readline";
 import type { Readable, Writable } from "node:stream";
+import { AGENT_NAME, FULL_AGENT_COMMANDS, PROFILE_REL } from "./acp-profile.ts";
 import { decide, permissionOutcome, unaskedIsFine, type AcpToolCall, type Decision, type PolicyContext } from "./acp-policy.ts";
+
+// A start problem that trying again won't fix: the runner stops instead of restarting the agent.
+export class AcpFatalError extends Error {
+  readonly fatal = true;
+}
 
 export class AcpError extends Error {
   code?: number;
@@ -98,6 +104,10 @@ export type AcpAgentOptions = {
   mcpServers: McpServerEntry[];
   policy: Omit<PolicyContext, "sessionId">;
   model?: string;
+  // Started with the runner's restricted agent (acp-profile.ts): the start fails unless agy's command list
+  // shows that agent, and a later list showing agy's normal agent is a violation.
+  restrictedAgent?: boolean;
+  commandsWaitMs?: number; // how long to wait for that list (tests)
   resumeSessionId?: string; // session/load this one if the agent can, else start a new session
   // Something ran that the policy didn't allow, or the mode changed: the session must end.
   onViolation(reason: string): void;
@@ -130,6 +140,9 @@ export class AcpAgent {
   private ended = false;
   private tainted = false; // after a violation: every further permission request is refused
   private opts: AcpAgentOptions;
+  private commands: string[] | undefined;
+  private commandsSeen: (() => void) | undefined;
+  private ready = false;
 
   private constructor(opts: AcpAgentOptions) {
     this.opts = opts;
@@ -203,6 +216,32 @@ export class AcpAgent {
         o.log?.(`Couldn't set the model to ${o.model}: ${e?.message ?? e}. Using the agent's default.`);
       }
     }
+    if (o.restrictedAgent) {
+      if (!this.commands) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, o.commandsWaitMs ?? 15_000);
+          this.commandsSeen = () => (clearTimeout(timer), resolve());
+        });
+        this.commandsSeen = undefined;
+      }
+      if (!this.commands) {
+        throw new AcpFatalError("Antigravity didn't say which commands it offers, so the runner can't confirm it uses the runner's restricted agent. Update agy, or report this.");
+      }
+      const full = this.commands.filter((c) => FULL_AGENT_COMMANDS.has(c));
+      if (full.length) {
+        throw new AcpFatalError(`Antigravity didn't load the runner's restricted agent "${AGENT_NAME}" (it offers /${full.join(", /")}, which only its normal agent has). Check that ${PROFILE_REL.join("/")} in the project is readable and that no other agent file overrides it.`);
+      }
+    }
+    this.ready = true;
+  }
+
+  private onCommands(list: unknown): void {
+    const names = Array.isArray(list) ? list.map((c) => String(c?.name ?? "")).filter(Boolean) : [];
+    this.commands = names;
+    this.commandsSeen?.();
+    if (this.ready && this.opts.restrictedAgent && names.some((c) => FULL_AGENT_COMMANDS.has(c))) {
+      this.violate("Antigravity switched to its normal agent, with all its tools");
+    }
   }
 
   private violate(reason: string): void {
@@ -213,10 +252,12 @@ export class AcpAgent {
   }
 
   private onNotification(method: string, params: any): void {
-    if (method !== "session/update" || this.replaying) return;
-    if (!params || params.sessionId !== this.sessionId) return;
+    if (method !== "session/update" || !params) return;
     const u = params.update ?? {};
     const kind = u.sessionUpdate;
+    // The command list isn't conversation content: it counts during a replay too, and may come before the ID is known.
+    if (kind === "available_commands_update" && (params.sessionId === this.sessionId || !this.sessionId)) return this.onCommands(u.availableCommands);
+    if (this.replaying || params.sessionId !== this.sessionId) return;
     if (kind === "current_mode_update") {
       if (!ALLOWED_MODES.has(u.currentModeId)) this.violate(`the session switched to mode ${JSON.stringify(u.currentModeId)}`);
       return;

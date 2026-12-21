@@ -5,11 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { AcpAgent, AcpError, type AcpAgentOptions } from "../src/acp-client.ts";
+import { AcpAgent, AcpError, AcpFatalError, type AcpAgentOptions } from "../src/acp-client.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fake = path.join(here, "fixtures", "fake-acp-agent.ts");
-const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "acp-client-")));
+const tmp = fs.realpathSync(tempDir("acp-client-"));
 const project = path.join(tmp, "project");
 fs.mkdirSync(project);
 // Agent processes may still hold the folder for a moment on Windows.
@@ -238,4 +239,31 @@ test("refuses an agent with another protocol version, and a command that doesn't
   await assert.rejects(AcpAgent.start(opts), /ACP version 2/);
   const missing = setup({ command: path.join(tmp, "no-such-agy.exe") });
   await assert.rejects(AcpAgent.start(missing.opts), /Couldn't start/);
+});
+
+test("restricted agent: the start needs agy's command list to show it, and a later switch is a violation", async () => {
+  {
+    const { opts, events } = setup({ restrictedAgent: true });
+    const agent = await AcpAgent.start(opts);
+    try {
+      const r = await agent.prompt(script([{ say: "ok" }]));
+      assert.equal(r.stopReason, "end_turn");
+      const r2 = await agent.prompt(script([{ commands: ["plan", "schedule", "browser"] }, { say: "more" }]));
+      assert.equal(r2.stopReason, "violation");
+      assert.match(events.violations[0], /normal agent/);
+    } finally {
+      await agent.stop();
+    }
+  }
+  for (const [env, pattern] of [
+    [{ FAKE_COMMANDS: '["plan","schedule","goal"]' }, /didn't load the runner's restricted agent "agent-mesh" \(it offers \/schedule, \/goal/],
+    [{ FAKE_COMMANDS: "none" }, /didn't say which commands it offers/],
+  ] as const) {
+    const { opts } = setup({ restrictedAgent: true, commandsWaitMs: 300 }, env);
+    await assert.rejects(AcpAgent.start(opts), (e: any) => e instanceof AcpFatalError && e.fatal === true && pattern.test(e.message));
+  }
+  // Without restrictedAgent nothing is checked.
+  const { opts } = setup({ commandsWaitMs: 300 }, { FAKE_COMMANDS: '["schedule"]' });
+  const agent = await AcpAgent.start(opts);
+  await agent.stop();
 });

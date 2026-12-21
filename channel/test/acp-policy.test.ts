@@ -5,8 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { decide, isProtected, normalizeAgentPath, permissionOutcome, unaskedIsFine, type PolicyContext } from "../src/acp-policy.ts";
+import { tempDir } from "./temp-dir.ts";
 
-const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "acp-policy-")));
+const tmp = fs.realpathSync(tempDir("acp-policy-"));
 const project = path.join(tmp, "project");
 const outside = path.join(tmp, "outside");
 const home = path.join(tmp, "home");
@@ -132,4 +133,12 @@ test("answers use allow_once / reject_once, never allow_always", () => {
   assert.deepEqual(permissionOutcome(opts, false), { outcome: "selected", optionId: "no" });
   assert.deepEqual(permissionOutcome([{ optionId: "always", kind: "allow_always" }], true), { outcome: "cancelled" });
   assert.deepEqual(permissionOutcome("junk", false), { outcome: "cancelled" });
+});
+
+test("every folder agy reads its config from is protected, not only .agents", () => {
+  for (const dir of [".agents", ".agent", "_agents", "_agent", ".gemini"]) {
+    assert.ok(!ok(write(path.join(project, dir, "hooks.json"))), dir);
+    assert.ok(!ok(write(path.join(project, "src", dir, "agents", "x.md"))), `src/${dir}`);
+  }
+  assert.ok(ok(write(path.join(project, "src", "agents", "x.md"))), "a plain agents/ folder is fine");
 });

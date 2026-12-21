@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { startBridge, newPipePath, type ToolCallResult } from "./acp-bridge.ts";
 import { agentEnv, checkAgySettings, checkFolders, checkRunnerConfig, everyoneCanView, onlyTrustedHistory, ownerFromApplication } from "./acp-checks.ts";
 import { AcpAgent, type TurnResult } from "./acp-client.ts";
+import { AGENT_NAME, profilePath, writeAgentProfile } from "./acp-profile.ts";
 import type { Decision } from "./acp-policy.ts";
 import { DEFAULT_MAX_TEXT } from "./discord-codec.ts";
 import { createRest } from "./discord-rest.ts";
@@ -169,6 +170,12 @@ export class AcpRunner {
           onExit: () => this.onExit(agent),
         });
       } catch (e: any) {
+        if (e?.fatal === true) {
+          this.stopped = true;
+          log(`Couldn't start the agent: ${e.message}`);
+          this.o.onGiveUp?.(`The runner stops: ${e.message}`);
+          return;
+        }
         if ((this.o.isAuthError ?? looksLikeAuthError)(e)) {
           this.stopped = true;
           log(`The agent couldn't sign in: ${e?.message ?? e}`);
@@ -299,6 +306,37 @@ function parseArgs(argv: string[]): { project: string; newSession: boolean } {
   return { project: fs.realpathSync(project), newSession };
 }
 
+// The agent's TEMP folders are named after the runner's process ID. One whose runner is gone (killed, or its
+// terminal closed) is removed at the next start; another runner's folder is left alone while it runs.
+const TEMP_PREFIX = "agent-mesh-acp-";
+export function removeStaleTemps(dir: string, isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e: any) {
+    return e?.code === "EPERM"; // exists, but another user's
+  }
+}): string[] {
+  const removed: string[] = [];
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return removed;
+  }
+  for (const name of names) {
+    const m = new RegExp(`^${TEMP_PREFIX}(\\d+)-`).exec(name);
+    if (!m || Number(m[1]) === process.pid || isAlive(Number(m[1]))) continue;
+    try {
+      fs.rmSync(path.join(dir, name), { recursive: true, force: true, maxRetries: 3 });
+      removed.push(name);
+    } catch {
+      // still in use: try again next time
+    }
+  }
+  return removed;
+}
+
 function syncChecks(config: Config, project: string): string[] {
   return [
     ...checkRunnerConfig(config),
@@ -335,6 +373,8 @@ async function main(): Promise<void> {
   } catch (e: any) {
     throw new ConfigError(e?.message ?? String(e));
   }
+  removeStaleTemps(os.tmpdir());
+  if (writeAgentProfile(project)) log(`Wrote the runner's agent file ${profilePath(project)}.`);
   const problems = syncChecks(config, project);
   if (problems.length) throw new ConfigError(`The runner can't start:\n- ${problems.join("\n- ")}`);
   await discordChecks(config, creds);
@@ -381,14 +421,16 @@ async function main(): Promise<void> {
     startAgent: async (o) => {
       // agy reads and writes its TEMP folder without asking (A3 live check), so it gets a fresh, empty one
       // of its own per start instead of the user's Temp, which holds other programs' files.
-      const agentTemp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "agent-mesh-acp-")));
+      const agentTemp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `${TEMP_PREFIX}${process.pid}-`)));
       const tempEnv: Record<string, string> = process.platform === "win32" ? { TEMP: agentTemp, TMP: agentTemp } : { TMPDIR: agentTemp };
       const removeTemp = () => fs.rmSync(agentTemp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       let agent: AcpAgent;
       try {
         agent = await AcpAgent.start({
           command: config.acpCommand!,
-          args: ["acp"],
+          // Only the file tools: no web search, subagents, timers, workflows or shell (acp-profile.ts).
+          args: ["acp", "--agent", AGENT_NAME],
+          restrictedAgent: true,
           cwd: project,
           env: { ...agentEnv(process.env), ...tempEnv },
           mcpServers: [

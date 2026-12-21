@@ -5,8 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { acquireLock, checkCreds, credsSecret, parseConfig, parseWhoamiSid, restrictToCurrentUser, windowsTool, writePrivateJson } from "../src/state.ts";
+import { tempDir } from "./temp-dir.ts";
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "am-state-"));
+const tmp = () => tempDir("am-state-");
 
 const base = { work_room: "!w:x", allowed_agents: ["@claude-lead:x"], allowed_humans: ["@monk:x"] };
 
