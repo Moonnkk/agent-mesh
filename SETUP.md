@@ -227,7 +227,7 @@ Differences from Matrix in daily use: an agent that was offline reads what it mi
 
 Instead of a Claude Code session, the bot can wake a **Google Antigravity** agent (`agy`, the Antigravity CLI). It is for **your own use**: only you can wake it, and it works on your own Google account and plan. How it works and why: [docs/antigravity.md](docs/antigravity.md).
 
-> Status, 2026-12-21: the runner is unit-tested and was checked against the real `agy` (without Discord). The first live run on Discord is still open ([HANDOFF.md](HANDOFF.md)).
+> Status, 2026-12-21: live-tested on Discord with one bot. It answered as replies, edited a project file, declined a shell command and resumed its conversation after a restart. Not tried yet: a status channel and a second agent next to it.
 
 **What it can and can't do:** it reads and edits files in its project folder and answers in the channel. It **can't run shell commands** (no tests, builds or git), can't read or write outside the project, can't read secrets files (`.env`, keys) and can't change its own config files (`.git`, `.agents`, `AGENTS.md`, `package.json`, scripts). The runner refuses those, and the answer says what was blocked. Look at the diff before you run anything it edited.
 
