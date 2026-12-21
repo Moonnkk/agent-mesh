@@ -128,6 +128,7 @@ export class AcpAgent {
   private asked = new Map<string, boolean>(); // toolCallId -> allowed
   private policyCtx!: PolicyContext;
   private ended = false;
+  private tainted = false; // after a violation: every further permission request is refused
   private opts: AcpAgentOptions;
 
   private constructor(opts: AcpAgentOptions) {
@@ -205,6 +206,7 @@ export class AcpAgent {
   }
 
   private violate(reason: string): void {
+    this.tainted = true;
     if (this.turn && !this.turn.violation) this.turn.violation = reason;
     this.conn.notify("session/cancel", { sessionId: this.sessionId });
     this.opts.onViolation(reason);
@@ -240,14 +242,17 @@ export class AcpAgent {
 
   private async onRequest(method: string, params: any): Promise<unknown> {
     if (method === "session/request_permission") {
-      const d = decide(params?.toolCall, params?.sessionId, this.policyCtx);
+      const d: Decision = this.tainted
+        ? { allow: false, label: "an action after a policy violation", reason: "the session is ending" }
+        : decide(params?.toolCall, params?.sessionId, this.policyCtx);
       const id = params?.toolCall?.toolCallId;
       if (typeof id === "string") this.asked.set(id, d.allow);
       if (!d.allow) {
         this.turn?.blocked.push(d);
         this.opts.log?.(`Blocked ${d.label}: ${d.reason}`);
-      } else if (params?.toolCall?.name === "call_mcp_tool") {
-        this.turn?.meshTools.push(String(params.toolCall.args?.ToolName));
+      } else {
+        this.opts.log?.(`Allowed ${describe(params.toolCall)}`);
+        if (params?.toolCall?.name === "call_mcp_tool") this.turn?.meshTools.push(String(params.toolCall.args?.ToolName));
       }
       return { outcome: permissionOutcome(params?.options, d.allow) };
     }

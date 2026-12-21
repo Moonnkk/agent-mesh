@@ -24,6 +24,8 @@ export type PolicyContext = {
   projectRoot: string; // as configured; realpath'd by the policy
   serverName: string; // this run's random mesh proxy name (AG-M1)
   writable?: string[]; // protected paths the owner unprotected (acp_writable), relative to the project
+  // The agent's own TEMP folder, fresh and empty per start: agy reads and writes there without asking (A3 live check).
+  agentTemp?: string;
   home?: string; // for tests
   platform?: NodeJS.Platform; // for tests
   fsx?: FsLike; // for tests
@@ -125,7 +127,8 @@ export function isProtected(rel: string[], writable: string[] = [], platform: No
 
 export const isSecretFile = (rel: string[]): boolean => SECRET_FILE.test(rel[rel.length - 1] ?? "");
 
-const EDIT_TOOLS = new Set(["write_file"]);
+// write_file (whole file) and edit_file (Target → Replacement), both with args.Path (A3 live check).
+const EDIT_TOOLS = new Set(["write_file", "edit_file"]);
 const READ_TOOLS = new Set(["read_file"]);
 
 export function decide(toolCall: AcpToolCall | undefined, requestSessionId: unknown, ctx: PolicyContext): Decision {
@@ -163,15 +166,17 @@ export function decide(toolCall: AcpToolCall | undefined, requestSessionId: unkn
 }
 
 // Tool calls agy runs without asking that are fine: reads of its own MCP schema cache (T3).
-export function unaskedIsFine(toolCall: AcpToolCall, ctx: Pick<PolicyContext, "home" | "platform" | "fsx">): boolean {
-  if (toolCall.name !== "read_file") return false;
+// Unasked tool calls that are fine: reading agy's own MCP schema cache (spike T3), and reading or writing the
+// agent's own TEMP folder, which agy treats as its scratch space (A3 live check). Anything else ends the session.
+export function unaskedIsFine(toolCall: AcpToolCall, ctx: Pick<PolicyContext, "home" | "platform" | "fsx" | "agentTemp">): boolean {
+  if (!READ_TOOLS.has(String(toolCall.name)) && !EDIT_TOOLS.has(String(toolCall.name))) return false;
   const platform = ctx.platform ?? process.platform;
   const pathMod = platform === "win32" ? path.win32 : path.posix;
   const target = normalizeAgentPath(toolCall.args?.Path, platform);
   if (!target) return false;
-  const cache = pathMod.join(ctx.home ?? os.homedir(), ".gemini", "antigravity-cli", "mcp");
-  const where = locate(target, { sessionId: "", serverName: "", projectRoot: cache, platform, fsx: ctx.fsx });
-  return "rel" in where;
+  const inside = (root: string) => "rel" in locate(target, { sessionId: "", serverName: "", projectRoot: root, platform, fsx: ctx.fsx });
+  if (ctx.agentTemp && inside(ctx.agentTemp)) return true;
+  return READ_TOOLS.has(String(toolCall.name)) && inside(pathMod.join(ctx.home ?? os.homedir(), ".gemini", "antigravity-cli", "mcp"));
 }
 
 // Picks the answer to a permission request: allow_once for allow (never allow_always, which may be saved as a

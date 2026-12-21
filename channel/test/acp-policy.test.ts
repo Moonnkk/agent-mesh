@@ -42,6 +42,13 @@ test("anything outside the project is rejected, also through .. and links", () =
   assert.ok(!ok(read(path.join(project + "-evil", "x"))), "sibling with the same prefix");
 });
 
+test("edit_file goes through the same checks as write_file", () => {
+  const edit = (p: string) => ({ toolCallId: "c3", name: "edit_file", kind: "edit", args: { Path: p, Target: "a", Replacement: "b" }, rawInput: { Path: p, Target: "a", Replacement: "b" } });
+  assert.equal(decide(edit(path.join(project, "src", "a.ts")), SID, ctx).allow, true);
+  assert.equal(decide(edit(path.join(project, ".git", "config")), SID, ctx).label, "a protected project file");
+  assert.equal(decide(edit(path.join(tmp, "outside.txt")), SID, ctx).label, "a file outside the project");
+});
+
 test("protected paths can't be written, but read", () => {
   for (const rel of [".git/config", ".git/hooks/pre-commit", ".vscode/tasks.json", ".claude/settings.json", ".agents/mcp_config.json", ".gemini/settings.json", "AGENTS.md", "agents.md", "CLAUDE.md", "GEMINI.md", ".mcp.json", "package.json", "sub/package.json", "start-agent.cmd", "x.PS1", "run.sh", "sub/.git/config"]) {
     assert.ok(!ok(write(path.join(project, ...rel.split("/")))), rel);
@@ -91,6 +98,17 @@ test("unasked reads are fine only in agy's own MCP schema cache", () => {
   assert.ok(!unaskedIsFine(read(path.join(home, ".gemini", "antigravity-cli", "settings.json")), { home }));
   assert.ok(!unaskedIsFine(write(path.join(home, ".gemini", "antigravity-cli", "mcp", "mesh-x", "x.json")), { home }));
   assert.ok(!unaskedIsFine({ name: "run_command", args: { CommandLine: "x" } }, { home }));
+});
+
+test("unasked reads and writes are fine in the agent's own TEMP folder, not next to it", () => {
+  const agentTemp = path.join(tmp, "agent-temp");
+  fs.mkdirSync(agentTemp, { recursive: true });
+  const ctx = { home, agentTemp };
+  assert.ok(unaskedIsFine(write(path.join(agentTemp, "scratch.txt")), ctx));
+  assert.ok(unaskedIsFine(read(path.join(agentTemp, "sub", "x.txt")), ctx));
+  assert.ok(!unaskedIsFine(read(path.join(tmp, "agent-temp-other", "x.txt")), ctx));
+  assert.ok(!unaskedIsFine(read(path.join(tmp, "x.txt")), ctx));
+  assert.ok(!unaskedIsFine(write(path.join(home, ".gemini", "antigravity-cli", "mcp", "mesh-x", "x.json")), ctx));
 });
 
 test("answers use allow_once / reject_once, never allow_always", () => {

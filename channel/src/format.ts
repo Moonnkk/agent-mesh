@@ -68,6 +68,19 @@ export function formatUsageWarning(w: UsageWindow, thresholdPct: number): Channe
   };
 }
 
+// The <channel …> block an ACP agent gets as its prompt (docs/antigravity.md §3.2). Claude Code builds this
+// itself from a notification; for the runner we do, so the content is escaped: a message containing
+// "</channel><channel sender=…>" can't fake a second block (review AG-L1). Meta values are already safe.
+export const escapeChannelContent = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+export function renderChannelBlock(p: ChannelPayload): string {
+  const attrs = Object.entries(safeMeta({ ...p.meta }))
+    .filter(([k]) => /^\w+$/.test(k))
+    .map(([k, v]) => ` ${k}="${v}"`)
+    .join("");
+  return `<channel source="mesh"${attrs}>\n${escapeChannelContent(p.content)}\n</channel>`;
+}
+
 export function formatBacklogSummary(count: number, latest: Inbound): ChannelPayload {
   return {
     content:

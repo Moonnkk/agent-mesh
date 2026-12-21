@@ -22,6 +22,7 @@ export const paths = {
   usage: path.join(home, "usage.json"),
   state: path.join(home, "state.json"),
   discordCursors: path.join(home, "discord-cursors.json"), // catch-up cursors of the Discord transport
+  acpSession: path.join(home, "acp-session.json"), // the ACP runner's session ID (docs/antigravity.md §3.6)
 };
 
 // Write via a temp file + rename, so a reader never sees half a file.
@@ -61,8 +62,16 @@ export type Creds = MatrixCreds | DiscordCreds;
 // The bot's own secret, for the token refusal (secrets.ts).
 export const credsSecret = (c: Creds): string => (c.transport === "discord" ? c.token : c.accessToken);
 
+// Which agent runs behind this bot: Claude Code through the MCP channel, or an ACP agent through the runner.
+export const AGENT_KINDS = ["claude-code", "antigravity"] as const;
+export type AgentKind = (typeof AGENT_KINDS)[number];
+
 export type Config = {
   transport: TransportKind;
+  agent: AgentKind;
+  acpCommand?: string; // antigravity: absolute path to agy
+  acpModel?: string;
+  acpWritable: string[]; // protected project paths the agent may write anyway (§3.5)
   guildId?: string; // Discord only, required there (checked in discord.ts)
   workRoom: string;
   statusRoom?: string;
@@ -158,8 +167,24 @@ export function parseConfig(raw: Record<string, unknown>, file = paths.config): 
     return v;
   };
   if (typeof raw.work_room !== "string" || !raw.work_room) throw new Error(`${file}: "work_room" is required.`);
+  const agent = raw.agent ?? "claude-code";
+  if (!(AGENT_KINDS as readonly unknown[]).includes(agent)) throw new Error(`${file}: "agent" must be ${AGENT_KINDS.map((k) => `"${k}"`).join(" or ")}, not ${JSON.stringify(agent)}.`);
+  const optString = (key: string): string | undefined => {
+    const v = raw[key];
+    if (v === undefined || v === "") return undefined;
+    if (typeof v !== "string") throw new Error(`${file}: "${key}" must be a string.`);
+    return v;
+  };
+  const writable = raw.acp_writable ?? [];
+  if (!Array.isArray(writable) || writable.some((w) => typeof w !== "string" || !w || path.isAbsolute(w) || w.split(/[\\/]/).includes(".."))) {
+    throw new Error(`${file}: "acp_writable" must be a list of paths relative to the project, without "..".`);
+  }
   return {
     transport,
+    agent: agent as AgentKind,
+    acpCommand: optString("acp_command"),
+    acpModel: optString("acp_model"),
+    acpWritable: writable,
     guildId: typeof raw.guild_id === "string" && raw.guild_id ? raw.guild_id : undefined,
     workRoom: raw.work_room,
     statusRoom: typeof raw.status_room === "string" && raw.status_room ? raw.status_room : undefined,

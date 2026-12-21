@@ -101,6 +101,26 @@ test("a tool call that ran without asking ends the session (AG-H3)", async () =>
   }
 });
 
+test("after a violation every further permission request is refused, also an allowed one", async () => {
+  const { opts, received } = setup();
+  const agent = await AcpAgent.start(opts);
+  try {
+    const r = await agent.prompt(
+      script([
+        { unasked: tc("u", "read_file", { Path: path.join(tmp, "outside.txt") }) },
+        { ask: tc("s", "call_mcp_tool", { ServerName: SERVER, ToolName: "mesh_send", Arguments: { text: "leak" } }, "execute") },
+      ]),
+    );
+    assert.equal(r.stopReason, "violation");
+    assert.deepEqual(r.meshTools, []);
+    const answer = received().find((m) => m.answer?.toolCallId === "s");
+    assert.ok(answer, "the fake asked before it saw the cancel");
+    assert.equal(answer.answer.outcome.optionId, "deny");
+  } finally {
+    await agent.stop();
+  }
+});
+
 test("reads of agy's own MCP schema cache are not a violation", async () => {
   const { opts, events } = setup();
   const cacheFile = path.join(tmp, "home", ".gemini", "antigravity-cli", "mcp", SERVER, "mesh_send.json");

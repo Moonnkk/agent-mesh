@@ -13,7 +13,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import type { FilterContext, Inbound } from "./filter.ts";
 import { formatUsageWarning, type ChannelPayload } from "./format.ts";
 import { log, routeSdkLogsToStderr } from "./log.ts";
-import { isExpectedError, startMesh, type Mesh } from "./mesh.ts";
+import { ConfigError, isExpectedError, startMesh, type Mesh } from "./mesh.ts";
 import { Conversation, RateLimiter } from "./outgoing.ts";
 import { createPipeline } from "./pipeline.ts";
 import { findToken } from "./secrets.ts";
@@ -21,7 +21,7 @@ import { paths, readJsonOrUndefined } from "./state.ts";
 import { buildHeartbeat, HandoffWatch, StatusCache, summarize, type LocalUsage } from "./status.ts";
 import { createToolHandler, TOOLS, type ToolDeps } from "./tools.ts";
 
-const VERSION = "0.8.0";
+const VERSION = "0.9.0";
 
 const INSTRUCTIONS = [
   'Messages from the team\'s work room arrive as <channel source="mesh" ...> events.',
@@ -144,7 +144,14 @@ function runSelftest(): void {
 }
 
 async function run(): Promise<void> {
-  mesh = await startMesh({ version: VERSION, deliver: notify, onFatal: (err) => void fail(err) });
+  mesh = await startMesh({
+    version: VERSION,
+    deliver: notify,
+    onFatal: (err) => void fail(err),
+    checkConfig: (config) => {
+      if (config.agent !== "claude-code") throw new ConfigError(`config.json says "agent": "${config.agent}": start this bot with \`npm run acp\`, not as a Claude Code channel.`);
+    },
+  });
   toolDeps = mesh.toolDeps;
   const { config } = mesh;
 
