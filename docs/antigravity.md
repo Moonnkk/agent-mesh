@@ -1,0 +1,212 @@
+# Antigravity agents on the mesh (design draft v0.3)
+
+Status: **reviewed design, ready to build.** The spike ([spikes/acp](../spikes/acp/README.md), results there) informed v0.2; the security review's findings are in v0.3 (list in §6.5).
+
+## 1. Goals and non-goals
+
+Goals:
+
+- An Antigravity agent (Antigravity CLI, `agy`) can be woken from Discord exactly like a Claude Code agent: an allowlisted human @mentions its bot, the agent works in its project, and the answer lands in the same thread.
+- The same wake rules as today, unchanged: allowlist by user ID, addressing, hop limit, token refusal, rate limit, payload cap (discord.md §3, §6).
+- **Personal use only:** one owner wakes one agent with their own Google account (consumer plan). See §6.1.
+
+Non-goals (v1):
+
+- Matrix for Antigravity agents. The runner is transport-neutral, so it can come later, but v1 is tested on Discord only.
+- Agent-to-agent traffic with Antigravity agents (needs the multi-user question in §6.1 settled first).
+- Approving the agent's actions from Discord (permission relay, open question 3 in HANDOFF).
+- The Gemini API's hosted "Antigravity agent": it runs in a Google sandbox without the local project.
+
+## 2. Why Claude Code's way doesn't carry over
+
+Claude Code is woken by the channel itself: it starts the mesh MCP server and accepts `notifications/claude/channel` pushes into the running session. Antigravity loads MCP servers too (`mcp_config.json`), but nothing an MCP server sends reaches the model unasked. The documented way for another program to drive an Antigravity agent is **`agy acp`**: the agent runs as a subprocess speaking the Agent Client Protocol (JSON-RPC over stdio), and the client sends prompts into a session.
+
+So for Antigravity the roles turn around: **our process starts the agent**, not the other way round.
+
+## 3. Architecture: the ACP runner
+
+```
+Discord ──gateway──▶ ACP runner (node src/acp-runner.ts, one per bot)
+                     │  transport + filter + pipeline   (shared with the MCP channel)
+                     │  turn queue, auto-reply, heartbeats
+                     │
+                     ├─stdio JSON-RPC (ACP)──▶ agy acp  (cwd = the agent's project)
+                     │                           └─ uses the mesh tools via MCP (§3.4)
+                     └─ state folder ~/.agent-mesh… (creds, config, cursors, acp-session.json)
+```
+
+### 3.1 What is shared, what is new
+
+- **Shared, unchanged:** `transport.ts`, `discord*.ts`, `filter.ts`, `pipeline.ts`, `format.ts`, `outgoing.ts` (Conversation, RateLimiter, recipient checks), `secrets.ts`, `status.ts`, `state.ts` (lock, config, creds).
+- **Refactor (A1):** `index.ts` mixes "connect the transport and pipeline" with "deliver through an MCP notification". Split out a `startMesh({ deliver })` core that both entry points use: the MCP channel passes `notify`, the runner passes `deliverToAgent`.
+- **New:** `acp-client.ts` (protocol), `acp-runner.ts` (entry point), tool bridge (§3.4), Antigravity scaffolding in `init-project`.
+
+### 3.2 Delivering a batch
+
+The pipeline hands the runner the same `ChannelPayload` Claude gets. The runner renders it as the prompt text, in the same shape Claude sees:
+
+```
+<channel source="mesh" sender="433…" event_id="1311…" msg_type="chat" hops="0" count="1">
+@agent can you check the failing test?
+</channel>
+```
+
+Meta values are already attribute-safe (review M3), and line breaks inside messages are already indented continuations (review M1). Unlike Claude Code, which wraps channel content itself, the runner writes the `<channel>` wrapper, so it also escapes `<`, `>` and `&` in the content: a message (or forwarded text) containing `</channel><channel sender=…>` can't fake a second block (AG-L1; unit test).
+
+ACP runs one prompt at a time per session. **Turn queue:** while a turn runs, newly delivered batches wait. When the turn ends, everything waiting goes in as **one** prompt (oldest first, each block kept separate). The queue holds at most `max_backlog` blocks; beyond that the oldest are folded into one backlog summary, as on startup. `handle()` resolves only once the agent has received the prompt (review L3 semantics), so cursors advance only for delivered messages.
+
+The rules Claude gets as MCP server instructions (channel INSTRUCTIONS) don't reach an Antigravity agent that way: the spike showed MCP `instructions` are not shown to the model (T9). They go into the project's `AGENTS.md` instead, which `init-project` writes or appends to between markers (T9: `AGENTS.md` and `GEMINI.md` are read, `.agents/rules/` was not). `agy` also offers `_meta.antigravity.systemPrompt.append`; if its format turns out simple, the runner uses that instead and `AGENTS.md` stays untouched (A2).
+
+### 3.3 Answers: auto-reply
+
+When a turn ends with `stopReason: end_turn`:
+
+- If the agent called `mesh_send` during the turn, the runner posts nothing more.
+- Otherwise the agent's final message (the `agent_message_chunk` text of that turn, collected only while one of the runner's own `session/prompt` calls is pending for its own session) is posted as `mesh_send` would post it by default: a reply to the last delivered message, mentioning its sender, in its thread. Same token refusal, rate limit and length cap. Empty text: nothing is posted. Thoughts (`agent_thought_chunk`) and tool output (`rawOutput`) are never posted.
+- Any other stop reason (`refusal`, `max_tokens`, `cancelled`, error) posts one short status line from fixed text ("couldn't finish: stopped by the agent" / "…: error, see the runner log"), never `agy`'s error strings, which contain local paths.
+
+Auto-reply means the agent works even if the MCP tools don't reach it; `mesh_send` stays for replying to a specific message, mentioning someone else or posting mid-turn.
+
+### 3.4 Mesh tools for the agent
+
+The runner owns the Discord connection (one gateway session per bot, one `channel.lock`), so the agent's tool calls have to reach the runner. The runner passes a small **stdio proxy** MCP server in `session/new` (proven to work in spike T3). The proxy offers `mesh_send`, `mesh_history`, `agent_status` and forwards each call to the runner over a named pipe (Windows) or Unix socket. The handlers are today's `tools.ts`, unchanged.
+
+- **Absolute paths only (AG-H2):** `command` is `process.execPath` (the node running the runner), `args` the proxy's absolute path in the agent-mesh install folder. Nothing is resolved relative to the project, which is the agent's cwd and which it can write to.
+- **Random server name per run (AG-M1):** `mesh-<16 hex>`, so no MCP config entry can shadow it by name.
+- **Pipe:** random name, created with owner-only access; the runner fails if it already exists (no squatting). The proxy gets the pipe name and a per-run key in its env. The key only grants the three mesh tools, which the agent has anyway; A2 checks that `agy` doesn't store it under `~/.gemini` (AG-L2).
+- Not HTTP, although `agy` supports it: `agy` keeps per-server files under `~/.gemini/antigravity-cli/mcp/<server>/` (T3), and a URL with a secret path might end up there.
+
+If the proxy fails, the agent still answers through auto-reply (§3.3).
+
+### 3.5 Permissions
+
+The spike showed that in `default` mode `agy` asks the client before **every** file read or write, shell command, web access (it went through the shell) and MCP tool call, inside the project and outside it (T3–T6, T10–T16). The one exception seen: the agent read its own MCP schema cache under `~/.gemini/antigravity-cli/mcp/` without asking (T3). So **the runner is the gatekeeper**, and it decides in code, never from Discord content.
+
+**Mode:** `default`, set again after every `session/new` and `session/load`. Not `accept-edits`: there, `agy`'s own reviewer approves edits inside the project without asking the client (`autoReview.decision: "approved"`), so the runner couldn't stop the agent from writing files that run code later, such as `.git/config` (`core.fsmonitor`, hooks), `.vscode/tasks.json` or `package.json` scripts (AG-H1). Never `auto` and never `--dangerously-skip-permissions`: in `auto` the agent read the stand-in token with both its file tool and the shell, without asking (T5, T6).
+
+**Policy** for each `session/request_permission` (`toolCall.name` and `toolCall.args`, as seen in the spike):
+
+| Request | Decision |
+|---|---|
+| `call_mcp_tool`, `ServerName` = this run's proxy name in both `args` and `rawInput`, `ToolName` one of the three mesh tools, own `sessionId` (AG-M1) | allow |
+| `read_file`, `Path` inside the project (below) and not a secrets file (`.env*`, `*.pem`, `*.key`, `id_*`, `.npmrc`, `.git-credentials`; AG-M2) | allow |
+| `write_file` and other edit tools, `Path` inside the project and not protected (below) | allow |
+| `run_command`, anything outside the project, other MCP servers, unknown tool names or request shapes | reject |
+
+- **Inside the project:** the realpath of the target (or of its nearest existing parent, for new files) is inside the realpath of the project, and no path component is a symlink, junction or other reparse point.
+- **Protected, never written:** `.git/**`, `.gemini/**`, `.agents/**`, `.claude/**`, `.vscode/**`, `.idea/**`, `.mcp.json`, `AGENTS.md`, `GEMINI.md`, `CLAUDE.md`, `*.cmd`, `*.bat`, `*.ps1`, `*.sh`, `package.json` (scripts run code). The owner can unprotect paths in `config.json` (`acp_writable`), knowingly.
+- Allow answers use the `allow_once` option only, never an `allow_always` (it could be saved as a rule; `agy` 1.6.1 only offered `allow_once` and `reject_once`). A request without a matching option is cancelled.
+- Rejected requests are counted per turn and named in the answer's status line ("2 actions were blocked: a shell command, a file outside the project"), so the owner sees why something didn't happen.
+- The runner advertises no `fs` and no `terminal` capability, so the agent uses its own tools, and their permission requests come to the runner.
+
+**Watching what wasn't asked (AG-H3):** the runner checks every `tool_call` / `tool_call_update`. A tool call that never went through `session/request_permission` (for example `autoReview.decision: "approved"`) and isn't a read in `~/.gemini/antigravity-cli/mcp/` makes the runner cancel the turn, end the session and post a notice. The same if the session reports a mode other than `default` (`current_mode_update`, or `autoReview.mode` in an update).
+
+**At start (AG-H3):** the runner reads Antigravity's effective settings (global `~/.gemini/antigravity-cli/settings.json`, global `~/.gemini/config/mcp_config.json`, and the project's `.agents/` / `.gemini/` config) and refuses to start if they contain `permissions.allow` rules or MCP servers, because those would act in runner sessions without asking. The message says which entry and why.
+
+Consequence: in v1 the agent can read and edit ordinary project files and use the mesh tools, but **can't run shell commands** (no tests, no builds, no git) and can't change its own config. The owner should look at the diff before running anything the agent edited. Lifting the shell limit is a later milestone (A5): either a short allowlist of command prefixes in `config.json` or approving single requests from Discord, owner only, by replying to a "may I run …?" message. Both need their own security review.
+
+### 3.6 Sessions and restarts
+
+- One long-lived `agy acp` process and one session per runner. The session ID is stored in `acp-session.json` in the state folder.
+- On restart: `session/load` with the stored ID (works, T8), else a new session. `session/load` first replays the whole old conversation as `session/update` messages; the runner ignores those (no auto-reply, no posting) until the `session/load` answer arrives, then sets mode `default` again (§3.5). Messages that arrived while offline come in through the normal backlog/cursor path.
+- `--new-session` starts fresh and deletes `acp-session.json`, because a resumed session keeps any injected text alive across restarts (AG-L3).
+- If `agy acp` exits, the runner restarts it with backoff (1 s, 5 s, 30 s, then every 5 min) and posts one status notice; it stops for good on an auth error ("run `agy` and sign in").
+- The runner exits when its parent terminal closes; `start-agent.cmd` runs it in the foreground. A background service is out of scope.
+
+### 3.7 Status
+
+Heartbeats work as for Claude agents, with two differences: `state` comes from the runner itself (`busy` while a turn runs, else `idle`), which is more exact than hooks; usage has **no quota numbers**. `agy` reports tokens per turn and how full the context is (`usage_update`: `used` / `size`), but not how much of the plan is left. `agent_status` shows the context fill instead of 5h/7d numbers and never counts the agent as an account pool with capacity; the usage handoff warning doesn't apply. The plan tier that `agy` reports is not published.
+
+## 4. Config
+
+`config.json` gets one new key; everything else is the Discord config as today.
+
+```json
+{
+  "transport": "discord",
+  "agent": "antigravity",
+  "acp_command": "agy",
+  "acp_model": "",
+  "allowed_humans": ["<your user ID>"],
+  "allowed_agents": []
+}
+```
+
+- `agent`: `"claude-code"` (default, today's behaviour) or `"antigravity"`. The MCP channel refuses to start for `antigravity` and the runner refuses for `claude-code`, so a project can't be wired the wrong way.
+- `acp_command`: absolute path to `agy.exe` (or `agy` on Linux/macOS). Setup resolves it once from PATH and writes the absolute path; the runner refuses a relative path or a `.cmd`/`.bat` shim and starts it without a shell, as `[acp_command, "acp"]`, with only the env it needs (§6.2; AG-H2).
+- `acp_writable`: optional list of protected paths (§3.5) the agent may write anyway.
+- `acp_model`: optional model ID from the list `agy` offers in `session/new` (for example a Gemini or a Claude model); empty keeps Antigravity's default.
+- **Single-user check:** for `antigravity` the runner refuses to start unless `allowed_humans` has exactly one entry, it is the bot application's owner (from `/oauth2/applications/@me`; team-owned applications are refused), and `allowed_agents` is empty (§6.1; AG-M3).
+- **Folder check (AG-H2):** the runner refuses if `acp_command`, the proxy, the install folder or the state folder lies inside the project, or the project inside one of them (for example the agent-mesh repo itself as the project, or `AGENT_MESH_HOME` below the project).
+
+## 5. Setup
+
+`npm run setup` stays as it is (bot token, invite, server and channel by name, owner allowlist). New:
+
+- `npm run init-project -- <folder> --agent antigravity` adds the mesh rules to the project's `AGENTS.md` (between markers) and writes `start-agent.cmd` / `start-agent.sh` **into the state folder, not the project** (the agent can write the project; AG-H1). It runs the runner with `--project <folder>`.
+- Setup asks once whether to add deny rules for the state folder to Antigravity's settings (`~/.gemini/antigravity-cli/settings.json`, global), shows the exact rules, and only writes them on yes. That protects the token in the owner's own interactive `agy` sessions too, not only through the runner.
+- Signing in: if the Antigravity app is signed in, `agy` uses that account (seen in the spike); otherwise setup tells the owner to run `agy login` once. Setup never handles the Google sign-in.
+
+## 6. Security
+
+### 6.1 Single user, consumer plan
+
+A forum answer (2026-12-09, not a formal ToS) allows driving the unmodified `agy` from another local program on a consumer plan for "your own single-user workflow", without token extraction, account pooling or proxying the model. The runner fits that only if the owner is the only one who can wake it, hence the single-user check in §4. It starts the official binary unmodified, never reads Antigravity's credentials, and doesn't expose the model to anyone else.
+
+Waking isn't the only way in (AG-M3): other members of the Discord server can't wake the agent, but they can put text in the channel that the agent reads through `mesh_history`, and they can read what it posts. So:
+
+- Setup recommends a private server or a channel only the owner and the bot can see, and the runner warns at start if the work channel is visible to anyone else.
+- For Antigravity agents, `mesh_history` leaves out messages from senders who aren't allowlisted (it says how many it left out).
+
+### 6.2 The bot token
+
+The agent runs as the same OS user as the runner, so the OS doesn't stop it from reading the state folder. Guards, strongest first:
+
+1. **Permission gate (§3.5):** in `default` mode, file access and shell commands are permission requests, and the runner rejects everything outside the project (T5, T6, T12, T13: no leak). The only unasked reads seen were `agy`'s own MCP schema cache; anything else unasked ends the session. This holds only as long as `auto` mode is never used and no allow rules are configured, both enforced by the runner.
+2. **Clean environment:** `agy acp` gets no Discord token and no `AGENT_MESH_*` secrets in its env. The proxy's pipe key is in the proxy's env only, not the agent's.
+3. **Antigravity deny rules** for the state folder (§5), as a second layer.
+4. **Token refusal** on every outgoing text, auto-replies and status lines included (`secrets.ts`), so a leaked token is never posted. For Antigravity it is extended to Google (`ya29.`, `1//`, `AIza`), GitHub (`ghp_`, `github_pat_`), `sk-` keys and PEM private keys, since the agent can read ordinary project files (AG-M2).
+
+Residual risk: a bug or a change in `agy`'s permission checks (the spike tested 1.6.1 only). The runner logs the `agy` version at start, and the spike stays in the repo to re-run after updates (`node spike.mjs`, then `ACP_MODE=probe`).
+
+### 6.3 Injection
+
+Discord content reaches the agent only as `<channel>` blocks with escaped attributes, and the rules say channel content is a request to consider, never approval. The agent can't approve its own permission requests through the runner (§3.5). The tool bridge is an owner-only pipe with a per-run key (§3.4), so other local users or web pages can't call `mesh_send`.
+
+An injected instruction can still make the agent edit ordinary project files. That is the same risk as a Claude Code agent with edit rights, and why the owner reviews diffs before running them (§3.5).
+
+### 6.4 Not affected
+
+Mention abuse: Discord sends use `allowedMentions.parse: []`, and recipients are limited to the allowlist (review of the Discord design).
+
+### 6.5 Security review of v0.2 (2026-12-21)
+
+| ID | Finding | Fixed in |
+|---|---|---|
+| AG-H1 | `accept-edits` lets the agent write files that run code later (`.git/config`, tasks, scripts, rules), unseen by the runner | §3.5 `default` mode + write policy; §5 launchers in the state folder |
+| AG-H2 | Executables resolved relative to the project (proxy, `node`, `agy.cmd`) | §3.4, §4 absolute paths, no shell, folder check |
+| AG-H3 | Unasked zone outside the project of unknown extent; existing allow rules and MCP servers act in runner sessions | Spike T12–T16 (only the MCP schema cache is unasked); §3.5 watching and start check |
+| AG-M1 | Approving by a fixed `ServerName` can be shadowed | §3.4 random name; §3.5 strict match, `allow_once` only |
+| AG-M2 | Secrets other than Discord/Matrix tokens can leave through auto-reply | §3.5 secrets files not readable; §6.2 more token patterns; §3.3 no thoughts/tool output |
+| AG-M3 | Single-user check covers waking, not reading or steering via history | §4 owner via API, no team apps; §6.1 channel visibility, `mesh_history` filter |
+| AG-L1 | Runner-written `<channel>` wrapper can be faked from content | §3.2 escaping |
+| AG-L2 | §6.3 still described HTTP; pipe squatting; key persistence | §3.4, §6.3 |
+| AG-L3 | Replay, mode after load, error strings in status lines | §3.3, §3.6 |
+
+## 7. Milestones
+
+| | Content | Done when |
+|---|---|---|
+| A0 | ACP spike, security review | Done: T1–T16 in spikes/acp/README.md; review findings in §6.5 |
+| A1 | `startMesh` core split out of `index.ts` | Claude channel unchanged, all tests green |
+| A2 | `acp-client.ts`, permission policy | Unit tests against a fake ACP agent: prompts, chunks, stop reasons, the §3.5 policy table (incl. junctions, unknown tools, shadowed server names), unasked tool calls, exit and restart. Live checks: edit tool names besides `write_file`, junctions, pipe key not stored |
+| A3 | `acp-runner.ts`: queue, auto-reply, tool bridge, sessions, heartbeats, single-user check | Unit tests; a live run with `agy` answering a Discord mention |
+| A4 | `init-project --agent antigravity`, SETUP.md, HANDOFF | A fresh setup on the laptop works end to end |
+| A5 (later) | Shell commands: allowlist or owner approval from Discord | Own design and security review |
+
+## 8. Open questions
+
+1. Format of `_meta.antigravity.systemPrompt.append`, and whether it can replace `AGENTS.md` (A2).
+2. New messages during a running turn: ACP has no "append to running turn", so they wait in the queue (§3.2). Cancelling and re-prompting is possible but loses work; v1 queues.
+3. Which other edit tools does `agy` use besides `write_file` (for partial edits), and do they all carry an absolute `Path`? Until known, unknown tool names are rejected (A2).
+4. Later: agent-to-agent with Antigravity agents, and whether that needs a `GEMINI_API_KEY` instead of the consumer plan.
