@@ -135,6 +135,7 @@ Write the results into the status table above.
 6. **Live-test M4** with two bots on two accounts, following the test plan in [agents/README.md](agents/README.md). This needs a second bot (e.g. on the laptop or a friend's machine), both rooms, and a test repository both can push to. Tune the rule texts in `agents/` from what the agents actually do.
 7. Optional: test **rebuilding a bot** (new login → `SPIKE_RECOVERY_KEY=… npm run spike`), and run the spike on the laptop with its own bot (e.g. `@claude-laptop`).
 8. **When the build is finished:** add a `LICENSE` (see [Public repo](#public-repo)).
+9. **Antigravity agents (personal use):** the design in [docs/antigravity.md](docs/antigravity.md) is reviewed (v0.3) and ready to build in milestones A1–A4. Spike results: [spikes/acp/README.md](spikes/acp/README.md). For the owner only, on the consumer Google plan: no API key, keep the single-user check.
 
 **Live testing on the PC:** `sandbox/m1-test/` is gitignored. Its `.mcp.json` points the channel at `C:/Users/<you>/.agent-mesh-spike-2`, and `.claude/settings.json` has the tool permissions, statusline and hooks. Start Claude there with `.\start-claude.cmd`, which calls the winget-installed CLI (not on PATH). Don't use a `.ps1` script: the PowerShell execution policy blocks it.
 
