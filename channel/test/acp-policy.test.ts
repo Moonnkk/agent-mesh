@@ -93,22 +93,33 @@ test("agent paths are normalized; device and UNC paths are refused", () => {
   assert.equal(normalizeAgentPath("/a/../b", "linux"), "/b");
 });
 
-test("unasked reads are fine only in agy's own MCP schema cache", () => {
-  assert.ok(unaskedIsFine(read(path.join(home, ".gemini", "antigravity-cli", "mcp", "mesh-x", "mesh_send.json")), { home }));
-  assert.ok(!unaskedIsFine(read(path.join(home, ".gemini", "antigravity-cli", "settings.json")), { home }));
-  assert.ok(!unaskedIsFine(write(path.join(home, ".gemini", "antigravity-cli", "mcp", "mesh-x", "x.json")), { home }));
-  assert.ok(!unaskedIsFine({ name: "run_command", args: { CommandLine: "x" } }, { home }));
+test("unasked reads outside the project are fine only in agy's own MCP schema cache", () => {
+  assert.ok(unaskedIsFine(read(path.join(home, ".gemini", "antigravity-cli", "mcp", "mesh-x", "mesh_send.json")), ctx));
+  assert.ok(!unaskedIsFine(read(path.join(home, ".gemini", "antigravity-cli", "settings.json")), ctx));
+  assert.ok(!unaskedIsFine(write(path.join(home, ".gemini", "antigravity-cli", "mcp", "mesh-x", "x.json")), ctx));
+  assert.ok(!unaskedIsFine({ name: "run_command", args: { CommandLine: "x" } }, ctx));
 });
 
 test("unasked reads and writes are fine in the agent's own TEMP folder, not next to it", () => {
   const agentTemp = path.join(tmp, "agent-temp");
   fs.mkdirSync(agentTemp, { recursive: true });
-  const ctx = { home, agentTemp };
-  assert.ok(unaskedIsFine(write(path.join(agentTemp, "scratch.txt")), ctx));
-  assert.ok(unaskedIsFine(read(path.join(agentTemp, "sub", "x.txt")), ctx));
-  assert.ok(!unaskedIsFine(read(path.join(tmp, "agent-temp-other", "x.txt")), ctx));
-  assert.ok(!unaskedIsFine(read(path.join(tmp, "x.txt")), ctx));
-  assert.ok(!unaskedIsFine(write(path.join(home, ".gemini", "antigravity-cli", "mcp", "mesh-x", "x.json")), ctx));
+  const tctx = { ...ctx, agentTemp };
+  assert.ok(unaskedIsFine(write(path.join(agentTemp, "scratch.txt")), tctx));
+  assert.ok(unaskedIsFine(read(path.join(agentTemp, "sub", "x.txt")), tctx));
+  assert.ok(!unaskedIsFine(read(path.join(tmp, "agent-temp-other", "x.txt")), tctx));
+  assert.ok(!unaskedIsFine(read(path.join(tmp, "x.txt")), tctx));
+  assert.ok(!unaskedIsFine(write(path.join(home, ".gemini", "antigravity-cli", "mcp", "mesh-x", "x.json")), tctx));
+});
+
+test("unasked reads inside the project are fine when the policy would allow them; unasked edits are not", () => {
+  // agy reads its workspace without asking (A4 live run).
+  assert.ok(unaskedIsFine(read(path.join(project, "src", "a.ts")), ctx));
+  assert.ok(!unaskedIsFine(read(path.join(project, ".env")), ctx));
+  assert.ok(!unaskedIsFine(read(path.join(project, "src", "server.key")), ctx));
+  assert.ok(!unaskedIsFine(read(path.join(project, "link", "creds.json")), ctx));
+  assert.ok(!unaskedIsFine({ ...read(path.join(project, "src", "a.ts")), rawInput: { Path: path.join(outside, "creds.json") } }, ctx));
+  assert.ok(!unaskedIsFine(write(path.join(project, "src", "a.ts")), ctx));
+  assert.ok(!unaskedIsFine({ toolCallId: "c4", name: "edit_file", args: { Path: path.join(project, "src", "a.ts"), Target: "a", Replacement: "b" } }, ctx));
 });
 
 test("answers use allow_once / reject_once, never allow_always", () => {

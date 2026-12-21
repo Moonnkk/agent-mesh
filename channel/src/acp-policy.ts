@@ -165,11 +165,12 @@ export function decide(toolCall: AcpToolCall | undefined, requestSessionId: unkn
   return reject("unknown", `unknown tool ${JSON.stringify(name)}`);
 }
 
-// Tool calls agy runs without asking that are fine: reads of its own MCP schema cache (T3).
-// Unasked tool calls that are fine: reading agy's own MCP schema cache (spike T3), and reading or writing the
-// agent's own TEMP folder, which agy treats as its scratch space (A3 live check). Anything else ends the session.
-export function unaskedIsFine(toolCall: AcpToolCall, ctx: Pick<PolicyContext, "home" | "platform" | "fsx" | "agentTemp">): boolean {
+// Unasked tool calls that are fine: reading agy's own MCP schema cache (spike T3), reading or writing the agent's
+// own TEMP folder, which agy treats as its scratch space (A3 live check), and reads inside the project that the
+// policy would have allowed: agy reads its workspace without asking (A4 live run). Anything else ends the session.
+export function unaskedIsFine(toolCall: AcpToolCall, ctx: PolicyContext): boolean {
   if (!READ_TOOLS.has(String(toolCall.name)) && !EDIT_TOOLS.has(String(toolCall.name))) return false;
+  if (READ_TOOLS.has(String(toolCall.name)) && decide(toolCall, ctx.sessionId, ctx).allow) return true;
   const platform = ctx.platform ?? process.platform;
   const pathMod = platform === "win32" ? path.win32 : path.posix;
   const target = normalizeAgentPath(toolCall.args?.Path, platform);
