@@ -1,6 +1,6 @@
 {
   "name": "matrix-channel",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "description": "Claude Code channel that connects an agent to its team's chat: end-to-end encrypted Matrix rooms or a Discord server (agent-mesh)",
   "type": "module",
@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node src/index.ts",
+    "acp": "node src/acp-runner.ts",
     "setup": "node src/setup.ts",
     "init-project": "node src/init-project.ts",
     "inspect": "node tools/inspect.ts",

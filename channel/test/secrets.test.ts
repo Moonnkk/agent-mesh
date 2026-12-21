@@ -37,3 +37,17 @@ test("doesn't refuse ordinary text, IDs and code", () => {
 test("the refusal says nothing was sent", () => {
   assert.match(tokenRefusal("a Discord bot token"), /^Refused: .*a Discord bot token\..*Nothing was sent\.$/);
 });
+
+test("other credentials are refused too (antigravity AG-M2)", () => {
+  const cases: [string, RegExp][] = [
+    ["token ya29.a0AfH6SMBx3abcdefghijklmnopqrstuvwxyz", /Google OAuth access/],
+    ["refresh 1//0gABCDEFGHIJKLMNOPQRSTUVWXYZabcdefgh", /Google OAuth refresh/],
+    ["key AIzaSyA1234567890abcdefghijklmnopqrstuv", /Google API key/],
+    ["ghp_" + "a".repeat(36), /GitHub/],
+    ["github_pat_" + "b".repeat(60), /GitHub/],
+    ["sk-proj-" + "c".repeat(30), /API secret key/],
+    ["-----BEGIN OPENSSH PRIVATE KEY-----\nabc", /private key/],
+  ];
+  for (const [text, what] of cases) assert.match(findToken(text) ?? "none", what, text);
+  for (const text of ["see https://example.org//0", "risk-assessment-for-the-quarter-2026", "AIza is a prefix", "the sk- prefix"]) assert.equal(findToken(text), null, text);
+});
