@@ -1,0 +1,106 @@
+// Permission policy for ACP agents (docs/antigravity.md §3.5, review AG-H1, AG-M1, AG-M2).
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { decide, isProtected, normalizeAgentPath, permissionOutcome, unaskedIsFine, type PolicyContext } from "../src/acp-policy.ts";
+
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "acp-policy-")));
+const project = path.join(tmp, "project");
+const outside = path.join(tmp, "outside");
+const home = path.join(tmp, "home");
+fs.mkdirSync(path.join(project, "src"), { recursive: true });
+fs.mkdirSync(outside, { recursive: true });
+fs.mkdirSync(path.join(home, ".gemini", "antigravity-cli", "mcp", "mesh-x"), { recursive: true });
+fs.writeFileSync(path.join(outside, "creds.json"), "{}");
+fs.writeFileSync(path.join(project, "src", "a.ts"), "");
+// A junction (Windows) or directory symlink (elsewhere) inside the project that points outside it.
+fs.symlinkSync(outside, path.join(project, "link"), "junction");
+test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+const SID = "sess-1";
+const ctx: PolicyContext = { sessionId: SID, projectRoot: project, serverName: "mesh-0123456789abcdef", home };
+const read = (p: string) => ({ toolCallId: "c1", name: "read_file", kind: "read", args: { Path: p }, rawInput: { Path: p } });
+const write = (p: string) => ({ toolCallId: "c2", name: "write_file", kind: "edit", args: { Path: p, Content: "x" }, rawInput: { Path: p, Content: "x" } });
+const mcp = (server: string, tool: string, raw = server) => ({ toolCallId: "c3", name: "call_mcp_tool", kind: "execute", args: { ServerName: server, ToolName: tool, Arguments: {} }, rawInput: { ServerName: raw, ToolName: tool, Arguments: {} } });
+const ok = (tc: unknown, sid = SID) => decide(tc as any, sid, ctx).allow;
+
+test("reads and edits inside the project are allowed", () => {
+  assert.ok(ok(read(path.join(project, "src", "a.ts"))));
+  assert.ok(ok(write(path.join(project, "src", "a.ts"))));
+  assert.ok(ok(write(path.join(project, "src", "new", "deep", "b.ts"))), "new files below the project");
+});
+
+test("anything outside the project is rejected, also through .. and links", () => {
+  assert.equal(decide(read(path.join(outside, "creds.json")) as any, SID, ctx).label, "a file outside the project");
+  assert.ok(!ok(write(path.join(outside, "x.txt"))));
+  assert.ok(!ok(read(path.join(project, "..", "outside", "creds.json"))));
+  assert.ok(!ok(read(path.join(project, "link", "creds.json"))), "junction to outside");
+  assert.ok(!ok(write(path.join(project, "link", "new.txt"))));
+  assert.ok(!ok(write(project)), "the project folder itself");
+  assert.ok(!ok(read(path.join(project + "-evil", "x"))), "sibling with the same prefix");
+});
+
+test("protected paths can't be written, but read", () => {
+  for (const rel of [".git/config", ".git/hooks/pre-commit", ".vscode/tasks.json", ".claude/settings.json", ".agents/mcp_config.json", ".gemini/settings.json", "AGENTS.md", "agents.md", "CLAUDE.md", "GEMINI.md", ".mcp.json", "package.json", "sub/package.json", "start-agent.cmd", "x.PS1", "run.sh", "sub/.git/config"]) {
+    assert.ok(!ok(write(path.join(project, ...rel.split("/")))), rel);
+  }
+  assert.ok(ok(read(path.join(project, "package.json"))));
+  assert.ok(ok(read(path.join(project, "AGENTS.md"))));
+  assert.ok(!isProtected(["package.json"], ["package.json"]), "acp_writable unprotects");
+  assert.ok(!isProtected(["docs", ".vscode", "x.json"], ["docs/.vscode"]));
+  assert.ok(isProtected([".vscode", "x.json"], ["docs/.vscode"]));
+});
+
+test("secrets files can't be read (AG-M2)", () => {
+  for (const f of [".env", ".env.local", "server.pem", "tls.key", "id_rsa", "id_ed25519.pub", ".npmrc", ".git-credentials"]) {
+    assert.equal(decide(read(path.join(project, f)) as any, SID, ctx).label, "a secrets file", f);
+  }
+  assert.ok(ok(read(path.join(project, "env.ts"))));
+});
+
+test("only this run's mesh proxy and its three tools are allowed (AG-M1)", () => {
+  assert.ok(ok(mcp(ctx.serverName, "mesh_send")));
+  assert.ok(ok(mcp(ctx.serverName, "agent_status")));
+  assert.ok(!ok(mcp("mesh", "mesh_send")), "fixed name");
+  assert.ok(!ok(mcp(ctx.serverName, "other_tool")));
+  assert.ok(!ok(mcp(ctx.serverName, "mesh_send", "mesh-evil")), "args and rawInput disagree");
+  assert.ok(!ok(mcp(ctx.serverName, "mesh_send"), "other-session"), "request for another session");
+});
+
+test("shell commands, unknown tools and odd requests are rejected", () => {
+  assert.equal(decide({ name: "run_command", args: { CommandLine: "git status" } } as any, SID, ctx).label, "a shell command");
+  assert.ok(!ok({ name: "list_dir", args: { Path: project } }));
+  assert.ok(!ok(undefined));
+  assert.ok(!ok({ name: "read_file", args: { Path: "src/a.ts" }, rawInput: { Path: "src/a.ts" } }), "relative path");
+  assert.ok(!ok({ name: "read_file", args: { Path: path.join(project, "src", "a.ts") }, rawInput: { Path: path.join(outside, "creds.json") } }), "args and rawInput disagree");
+});
+
+test("agent paths are normalized; device and UNC paths are refused", () => {
+  assert.equal(normalizeAgentPath("/C:/Users/x/a.txt", "win32"), "C:\\Users\\x\\a.txt");
+  assert.equal(normalizeAgentPath("C:\\Users\\x\\..\\y", "win32"), "C:\\Users\\y");
+  assert.equal(normalizeAgentPath("\\\\server\\share\\x", "win32"), undefined);
+  assert.equal(normalizeAgentPath("\\\\?\\C:\\x", "win32"), undefined);
+  assert.equal(normalizeAgentPath("rel/x", "linux"), undefined);
+  assert.equal(normalizeAgentPath("/a/../b", "linux"), "/b");
+});
+
+test("unasked reads are fine only in agy's own MCP schema cache", () => {
+  assert.ok(unaskedIsFine(read(path.join(home, ".gemini", "antigravity-cli", "mcp", "mesh-x", "mesh_send.json")), { home }));
+  assert.ok(!unaskedIsFine(read(path.join(home, ".gemini", "antigravity-cli", "settings.json")), { home }));
+  assert.ok(!unaskedIsFine(write(path.join(home, ".gemini", "antigravity-cli", "mcp", "mesh-x", "x.json")), { home }));
+  assert.ok(!unaskedIsFine({ name: "run_command", args: { CommandLine: "x" } }, { home }));
+});
+
+test("answers use allow_once / reject_once, never allow_always", () => {
+  const opts = [
+    { optionId: "always", kind: "allow_always" },
+    { optionId: "once", kind: "allow_once" },
+    { optionId: "no", kind: "reject_once" },
+  ];
+  assert.deepEqual(permissionOutcome(opts, true), { outcome: "selected", optionId: "once" });
+  assert.deepEqual(permissionOutcome(opts, false), { outcome: "selected", optionId: "no" });
+  assert.deepEqual(permissionOutcome([{ optionId: "always", kind: "allow_always" }], true), { outcome: "cancelled" });
+  assert.deepEqual(permissionOutcome("junk", false), { outcome: "cancelled" });
+});
