@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startBridge, newPipePath, type ToolCallResult } from "./acp-bridge.ts";
-import { agentEnv, checkAgySettings, checkFolders, checkRunnerConfig, everyoneCanView, onlyTrustedHistory, ownerFromApplication } from "./acp-checks.ts";
+import { agentEnv, checkAgySettings, checkFolders, checkGitCommands, checkRunnerConfig, everyoneCanView, onlyTrustedHistory, ownerFromApplication } from "./acp-checks.ts";
 import { AcpAgent, type TurnResult } from "./acp-client.ts";
 import { AGENT_NAME, profilePath, writeAgentProfile } from "./acp-profile.ts";
 import type { Decision } from "./acp-policy.ts";
@@ -341,6 +341,7 @@ function syncChecks(config: Config, project: string): string[] {
   return [
     ...checkRunnerConfig(config),
     ...checkFolders({ project, command: config.acpCommand, installDir, stateDir: paths.home }),
+    ...checkGitCommands({ project, commands: config.acpCommands }),
     ...checkAgySettings({ geminiHome: path.join(os.homedir(), ".gemini"), project }),
   ];
 }

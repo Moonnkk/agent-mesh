@@ -23,6 +23,8 @@ export const SAFE_GIT_ENV: Record<string, string> = {
   GIT_PAGER: "cat",
   GIT_TERMINAL_PROMPT: "0",
 };
+// cmd and programs that use the same lookup don't run a program from the current folder by its bare name.
+export const SAFE_LOOKUP_ENV: Record<string, string> = { NoDefaultCurrentDirectoryInExePath: "1" };
 
 // The tool call inside a permission request or a session/update.
 export type AcpToolCall = {
@@ -67,10 +69,31 @@ const LABELS = {
   unknown: "an unknown action",
 };
 
-const PROTECTED_DIRS = new Set([".git", ".gemini", ".agents", ".agent", "_agents", "_agent", ".claude", ".vscode", ".idea"]);
-const PROTECTED_FILES = new Set([".mcp.json", "agents.md", "gemini.md", "claude.md", "package.json"]);
-const PROTECTED_EXT = new Set([".cmd", ".bat", ".ps1", ".sh"]);
-const SECRET_FILE = /^(\.env(\..*)?|.*\.pem|.*\.key|id_[^.]+(\.pub)?|\.npmrc|\.git-credentials)$/i;
+// Folders the agent may not write anywhere in the project: git's and the agents' and editors' own config, and code
+// that runs later but that git usually ignores, so the owner wouldn't see it in the diff (node_modules, venvs).
+const PROTECTED_DIRS = new Set([
+  ".git", ".gemini", ".agents", ".agent", "_agents", "_agent", ".claude", ".vscode", ".idea", ".cursor", ".windsurf",
+  ".github", ".husky", ".githooks", "node_modules", ".yarn", ".venv", "venv", "site-packages",
+]);
+const PROTECTED_FILES = new Set([
+  ".mcp.json", "agents.md", "agent.md", "gemini.md", "claude.md", "claude.local.md", ".cursorrules", ".windsurfrules", "package.json",
+  ".gitconfig", ".gitmodules", ".npmrc", ".yarnrc", ".yarnrc.yml", ".pnpmfile.cjs",
+]);
+// Files Windows or Python runs by themselves. cmd looks in the current folder first, so a git.vbs in the project
+// would run when the owner types "git" there.
+const PROTECTED_EXT = new Set([
+  ".cmd", ".bat", ".ps1", ".psm1", ".psd1", ".sh", ".com", ".exe", ".dll", ".msi", ".scr", ".pif", ".cpl", ".msc", ".lnk", ".url", ".hta",
+  ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".reg", ".pth",
+]);
+// .js is in cmd's list too, but it is ordinary project code: only the names of common commands, in the project folder.
+const COMMAND_JS = /^(git|gh|node|npm|npx|pnpm|yarn|bun|deno|python|python3|py|pip|claude|agy|code|cargo|go|make|docker|tsc)\.js$/;
+const SECRET_FILE =
+  /^(\.env([._-].*)?|.+\.env|.*\.(pem|key|pfx|p12|jks|keystore|kdbx|ppk|tfvars|tfstate)|.*\.tfvars\.json|id_[^.]+(\.pub)?|\.npmrc|\.pypirc|\.netrc|_netrc|\.pgpass|\.htpasswd|\.git-credentials|(credentials?|creds|secrets?)(\.(json|ya?ml|toml|ini|txt))?|(service[-_]?account|client_secret).*\.json)$/i;
+
+// Windows opens the same file under several names: AGENTS.md::$DATA (a stream), "AGENTS.md." and "AGENTS.md "
+// (trailing dots and spaces are dropped), NUL and other devices. No normal path needs them, so they are refused.
+const WIN_DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9¹²³]|lpt[0-9¹²³])\s*(\.|$)/i;
+const oddWindowsPart = (part: string): boolean => (part !== "." && part !== ".." && /[. ]$/.test(part)) || /[\u0000-\u001f<>:"|?*]/.test(part) || WIN_DEVICE.test(part);
 
 // agy sends "C:\\x\\y"; some fields use "/C:/x/y". Anything not absolute is refused.
 export function normalizeAgentPath(p: unknown, platform: NodeJS.Platform = process.platform): string | undefined {
@@ -79,9 +102,15 @@ export function normalizeAgentPath(p: unknown, platform: NodeJS.Platform = proce
   if (platform === "win32" && /^\/[A-Za-z]:[\\/]/.test(s)) s = s.slice(1);
   const pathMod = platform === "win32" ? path.win32 : path.posix;
   if (!pathMod.isAbsolute(s)) return undefined;
-  if (platform === "win32" && !/^[A-Za-z]:[\\/]/.test(s)) return undefined; // no UNC, no \\?\ device paths
+  if (platform === "win32") {
+    if (!/^[A-Za-z]:[\\/]/.test(s)) return undefined; // no UNC, no \\?\ device paths
+    if (s.slice(3).split(/[\\/]+/).some(oddWindowsPart)) return undefined;
+  }
   return pathMod.normalize(s);
 }
+
+// realpathSync.native asks the system, so it also turns 8.3 short names (GIT~1) into the real ones.
+const nativeFs: FsLike = { realpathSync: (p) => fs.realpathSync.native(p), lstatSync: (p) => fs.lstatSync(p), existsSync: (p) => fs.existsSync(p) };
 
 type Located = { rel: string[] } | { outside: true };
 
@@ -91,7 +120,7 @@ type Located = { rel: string[] } | { outside: true };
 export function locate(target: string, ctx: PolicyContext): Located {
   const platform = ctx.platform ?? process.platform;
   const pathMod = platform === "win32" ? path.win32 : path.posix;
-  const fsx = ctx.fsx ?? fs;
+  const fsx = ctx.fsx ?? nativeFs;
   const fold = (s: string) => (platform === "win32" ? s.toLowerCase() : s);
   let root: string;
   try {
@@ -109,6 +138,7 @@ export function locate(target: string, ctx: PolicyContext): Located {
   // Walk the existing components: none may be a link.
   let cur = root;
   let existing = root;
+  let depth = 0;
   for (const part of parts) {
     cur = pathMod.join(cur, part);
     if (!fsx.existsSync(cur)) break;
@@ -118,15 +148,22 @@ export function locate(target: string, ctx: PolicyContext): Located {
       return { outside: true };
     }
     existing = cur;
+    depth++;
   }
   try {
-    const real = fold(fsx.realpathSync(existing));
+    const realExisting = fsx.realpathSync(existing);
+    const real = fold(realExisting);
     const r = fold(root);
     if (real !== r && !real.startsWith(r.endsWith(pathMod.sep) ? r : r + pathMod.sep)) return { outside: true };
+    // The checks on names need the real ones, not the spelling the agent sent.
+    const realParts = pathMod.relative(root, realExisting).split(/[\\/]+/).filter(Boolean);
+    const rest = parts.slice(depth);
+    // A short name that doesn't exist (yet) can't be resolved.
+    if (platform === "win32" && rest.some((x) => /~\d/.test(x))) return { outside: true };
+    return { rel: [...realParts, ...rest] };
   } catch {
     return { outside: true };
   }
-  return { rel: parts };
 }
 
 export function isProtected(rel: string[], writable: string[] = [], platform: NodeJS.Platform = process.platform): boolean {
@@ -140,6 +177,7 @@ export function isProtected(rel: string[], writable: string[] = [], platform: No
   if (rel.slice(0, -1).some((d) => PROTECTED_DIRS.has(fold(d)))) return true;
   const base = fold(rel[rel.length - 1] ?? "");
   if (PROTECTED_DIRS.has(base) || PROTECTED_FILES.has(base)) return true;
+  if (rel.length === 1 && COMMAND_JS.test(base)) return true;
   return PROTECTED_EXT.has(path.extname(base));
 }
 
@@ -188,8 +226,8 @@ export function decide(toolCall: AcpToolCall | undefined, requestSessionId: unkn
     if (!target || (toolCall.rawInput && rawTarget !== target)) return reject("unknown", "missing or odd path");
     const where = locate(target, ctx);
     if ("outside" in where) return reject("outside", "outside the project");
+    if (isSecretFile(where.rel)) return reject("secret", "secrets file"); // edits too: they could show or replace the content
     if (READ_TOOLS.has(name)) {
-      if (isSecretFile(where.rel)) return reject("secret", "secrets file");
       return { allow: true, label: "", reason: "read inside the project" };
     }
     if (isProtected(where.rel, ctx.writable, ctx.platform)) return reject("protected", "protected path");

@@ -82,6 +82,9 @@ test("init-project --agent antigravity needs a Discord config; a Claude agent ca
 
 test("init-project --agent antigravity: the agent file gets the shell only with acp_commands", () => {
   const m = machine({ ...discord, acp_commands: ["git status"] });
+  const outsideRepo = m.run("--agent", "antigravity");
+  assert.match(outsideRepo.stdout + outsideRepo.stderr, /not the top folder of a git repository/);
+  fs.mkdirSync(path.join(m.project, ".git", "info"), { recursive: true });
   const r = m.run("--agent", "antigravity");
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /the file tools and 1 shell command\(s\) from acp_commands/);

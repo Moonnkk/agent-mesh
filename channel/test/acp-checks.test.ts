@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { agentEnv, checkAgySettings, checkFolders, checkRunnerConfig, everyoneCanView, isWithin, onlyTrustedHistory, ownerFromApplication } from "../src/acp-checks.ts";
+import { agentEnv, checkAgySettings, checkFolders, checkGitCommands, checkRunnerConfig, everyoneCanView, isWithin, onlyTrustedHistory, ownerFromApplication } from "../src/acp-checks.ts";
 import { renderChannelBlock } from "../src/format.ts";
 import { SAFE_GIT_ENV } from "../src/acp-policy.ts";
 import { PROFILE_REL, profileContent, profilePath, writeAgentProfile } from "../src/acp-profile.ts";
@@ -98,7 +98,7 @@ test("owner: the application's owner; team apps refused", () => {
 
 test("agent env: only the basics, never tokens or agent-mesh settings", () => {
   const env = agentEnv({ PATH: "/bin", Path: "C:\\x", USERPROFILE: "C:\\u", AGENT_MESH_HOME: "/s", DISCORD_TOKEN: "t", GITHUB_TOKEN: "g", OPENAI_API_KEY: "k", FOO: "bar", HOME: "/h" });
-  assert.deepEqual(Object.keys(env).filter((k) => !k.startsWith("GIT_")).sort(), ["HOME", "PATH", "Path", "USERPROFILE"]);
+  assert.deepEqual(Object.keys(env).filter((k) => !k.startsWith("GIT_")).sort(), ["HOME", "NoDefaultCurrentDirectoryInExePath", "PATH", "Path", "USERPROFILE"]);
   const own = agentEnv({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "evil" });
   assert.equal(own.GIT_CONFIG_KEY_0, "safe.bareRepository", "the runner's git settings win");
   assert.equal(own.GIT_CONFIG_VALUE_0, "explicit");
@@ -188,4 +188,14 @@ test("agy settings: hooks, plugins, other agent files and every config folder na
   fs.writeFileSync(path.join(tmp, "loose", ".agents", "agents", "x.md"), "");
   fs.mkdirSync(loose, { recursive: true });
   assert.deepEqual(checkAgySettings({ geminiHome: path.join(tmp, "gem-empty"), project: loose }), []);
+});
+
+test("git commands need the project to be the repository's top folder", () => {
+  const repo = path.join(tmp, "big-repo");
+  const sub = path.join(repo, "sub");
+  fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
+  fs.mkdirSync(sub);
+  assert.deepEqual(checkGitCommands({ project: repo, commands: ["git diff"] }), []);
+  assert.deepEqual(checkGitCommands({ project: sub, commands: [] }), []);
+  assert.match(checkGitCommands({ project: sub, commands: ["git diff"] })[0], /not the top folder of a git repository/);
 });

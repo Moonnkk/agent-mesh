@@ -107,6 +107,7 @@ test("init-project writes a start script, and leaves someone else's alone", () =
 test("start script per platform, with the claude command that was found", () => {
   const win = startScript("win32", "C:\\Users\\a b\\AppData\\Local\\Microsoft\\WinGet\\Links\\claude.exe");
   assert.equal(win.name, "start-agent.cmd");
+  assert.match(win.content, /\r\nset "NoDefaultCurrentDirectoryInExePath=1"\r\ncd /, "a claude.vbs in the project isn't started");
   assert.match(win.content, /\r\ncd \/d "%~dp0"\r\ncall "C:\\Users\\a b\\AppData\\Local\\Microsoft\\WinGet\\Links\\claude\.exe" --dangerously-load-development-channels server:mesh %\*\r\n$/);
   const sh = startScript("linux", "claude");
   assert.equal(sh.name, "start-agent.sh");

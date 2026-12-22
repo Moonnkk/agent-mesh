@@ -177,7 +177,7 @@ async function main(): Promise<void> {
 
 // docs/antigravity.md §5: AGENTS.md rules, config keys, start script in the state folder, start checks.
 async function initAntigravity(projectDir: string, paths: { home: string; config: string }, config: Record<string, unknown> | undefined): Promise<void> {
-  const { checkAgySettings, checkFolders, checkRunnerConfig } = await import("./acp-checks.ts");
+  const { checkAgySettings, checkFolders, checkGitCommands, checkRunnerConfig } = await import("./acp-checks.ts");
   const { PROFILE_REL, profilePath, writeAgentProfile } = await import("./acp-profile.ts");
   const { parseConfig, writeJsonAtomic } = await import("./state.ts");
   const { acpStartScript, findAgy, mergeAgentsRules } = await import("./scaffold-acp.ts");
@@ -241,6 +241,7 @@ async function initAntigravity(projectDir: string, paths: { home: string; config
   const problems = [
     ...checkRunnerConfig(parsed),
     ...checkFolders({ project, command: parsed.acpCommand, installDir: path.resolve(channelDir, ".."), stateDir: paths.home }),
+    ...checkGitCommands({ project, commands: parsed.acpCommands }),
     ...checkAgySettings({ geminiHome: path.join(os.homedir(), ".gemini"), project }),
   ];
   if (!agy) problems.unshift("Couldn't find agy.exe. Install the Antigravity CLI (winget install Google.AntigravityCLI), then run this again.");

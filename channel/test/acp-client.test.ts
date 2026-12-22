@@ -267,3 +267,8 @@ test("restricted agent: the start needs agy's command list to show it, and a lat
   const agent = await AcpAgent.start(opts);
   await agent.stop();
 });
+
+test("restricted agent: a command list from a failed resume doesn't count for the new session", async () => {
+  const { opts } = setup({ restrictedAgent: true, commandsWaitMs: 300, resumeSessionId: "old" }, { FAKE_LOAD_FAILS: "1", FAKE_COMMANDS: "none" });
+  await assert.rejects(AcpAgent.start(opts), /didn't say which commands it offers/);
+});

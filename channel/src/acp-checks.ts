@@ -2,7 +2,7 @@
 // found, in words the owner can act on; any problem stops the runner. Pure apart from reading files.
 import fs from "node:fs";
 import path from "node:path";
-import { SAFE_GIT_ENV } from "./acp-policy.ts";
+import { SAFE_GIT_ENV, SAFE_LOOKUP_ENV } from "./acp-policy.ts";
 import { PROFILE_REL } from "./acp-profile.ts";
 import type { Config } from "./state.ts";
 
@@ -32,7 +32,7 @@ const isFile = (p: string): boolean => {
 
 function real(p: string): string {
   try {
-    return fs.realpathSync(p);
+    return fs.realpathSync.native(p); // also resolves 8.3 short names
   } catch {
     return path.resolve(p);
   }
@@ -63,6 +63,13 @@ export function checkFolders(f: { project: string; command?: string; installDir:
     else if (isWithin(project, r)) problems.push(`The project is inside ${what} (${p}). Pick a project folder outside it.`);
   }
   return problems;
+}
+
+// git status and git diff show the whole repository. If that starts above the project, they would show the agent
+// files outside it.
+export function checkGitCommands(f: { project: string; commands: readonly string[] }): string[] {
+  if (!f.commands.length || fs.existsSync(path.join(f.project, ".git"))) return [];
+  return [`"acp_commands" allows git commands, but ${f.project} is not the top folder of a git repository. In a folder further down, git would show the agent files outside the project. Use the repository's top folder as the project, or remove "acp_commands".`];
 }
 
 function readJsonFile(file: string): { ok: true; value: any } | { ok: false; error: string } | undefined {
@@ -127,7 +134,7 @@ export function checkAgySettings(f: { geminiHome: string; project: string }): st
       problems.push(`${file} has ${allow.length} "permissions.allow" rule(s). They would let the agent act without asking the runner. Remove them, or use another Antigravity profile for your own sessions.`);
     }
   }
-  for (const dir of [global, ...local]) {
+  for (const dir of [global, path.join(f.geminiHome, "antigravity-cli"), ...local]) {
     const mcp = readJsonFile(path.join(dir, "mcp_config.json"));
     if (mcp && !mcp.ok) problems.push(`${path.join(dir, "mcp_config.json")} isn't valid JSON (${mcp.error}), so its MCP servers can't be checked.`);
     const servers = mcp?.ok ? mcp.value?.mcpServers : undefined;
@@ -169,7 +176,7 @@ const NEVER = /TOKEN|SECRET|PASSW|API_?KEY|CREDENTIAL|AGENT_MESH|DISCORD/i;
 export function agentEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) if (v !== undefined && KEEP.has(k.toUpperCase()) && !NEVER.test(k)) out[k] = v;
-  return { ...out, ...SAFE_GIT_ENV };
+  return { ...out, ...SAFE_GIT_ENV, ...SAFE_LOOKUP_ENV };
 }
 
 // AG-M3: can everyone on the server see the work channel? (@everyone's base permissions and its overwrite.)
