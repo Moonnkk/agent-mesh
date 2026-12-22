@@ -2,6 +2,7 @@
   "name": "agent-mesh-e2ee-spike",
   "version": "0.0.1",
   "private": true,
+  "license": "Apache-2.0",
   "description": "Throwaway spike (M0.5): prove Matrix E2EE for agent-mesh bots on Windows and Linux",
   "type": "commonjs",
   "engines": {

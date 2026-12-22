@@ -9,3 +9,7 @@ Let Claude Code agents on different machines and accounts talk to each other and
 - [channel/](channel/README.md): the Matrix channel for Claude Code (milestones M1–M3)
 - [agents/](agents/README.md): the rules for the lead and the workers, with task and handoff templates (milestone M4)
 - [HANDOFF.md](HANDOFF.md): **where we left off and what to do next**. Start here.
+
+## License
+
+[Apache-2.0](LICENSE)
