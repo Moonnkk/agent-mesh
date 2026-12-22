@@ -12,6 +12,7 @@
     "acp": "node src/acp-runner.ts",
     "setup": "node src/setup.ts",
     "init-project": "node src/init-project.ts",
+    "issue-task": "node src/issue-task.ts",
     "inspect": "node tools/inspect.ts",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"

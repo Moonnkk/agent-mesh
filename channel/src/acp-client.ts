@@ -123,6 +123,7 @@ export type TurnResult = {
   meshTools: string[]; // mesh tools the agent was allowed to call
   usage?: { used?: number; size?: number };
   violation?: string;
+  error?: string; // stopReason "error": what the agent said
 };
 
 const ALLOWED_MODES = new Set(["default", "plan"]);
@@ -312,6 +313,7 @@ export class AcpAgent {
       turn.stopReason = typeof r?.stopReason === "string" ? r.stopReason : "unknown";
     } catch (e: any) {
       turn.stopReason = "error";
+      turn.error = [e?.message ?? String(e), e?.data === undefined ? "" : JSON.stringify(e.data)].join(" ").trim().slice(0, 1000);
       this.opts.log?.(`Turn failed: ${e?.message ?? e}`);
       if (/timed out/.test(String(e?.message))) this.cancel();
     } finally {

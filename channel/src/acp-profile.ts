@@ -15,7 +15,8 @@ export const FULL_AGENT_COMMANDS = new Set(["schedule", "browser", "goal", "comp
 
 export const profilePath = (project: string): string => path.join(project, ...PROFILE_REL);
 
-export type ProfileOptions = { commands?: readonly string[] };
+// "chat": woken from Discord by the runner. "ticket": one GitHub issue, started by issue-task.
+export type ProfileOptions = { commands?: readonly string[]; purpose?: "chat" | "ticket" };
 
 export function profileContent(o: ProfileOptions = {}): string {
   const commands = o.commands ?? [];
@@ -28,8 +29,9 @@ export function profileContent(o: ProfileOptions = {}): string {
     "subagent: false",
     `tools: [${tools.join(", ")}]`,
     "---",
-    "You work in this project folder for the person who woke you on Discord. You can read and edit files in it.",
-    "Follow the agent-mesh rules in AGENTS.md.",
+    ...(o.purpose === "ticket"
+      ? ["You work on one ticket in this project folder. You can read and edit files in it. Nobody can answer questions while you work."]
+      : ["You work in this project folder for the person who woke you on Discord. You can read and edit files in it.", "Follow the agent-mesh rules in AGENTS.md."]),
     ...(commands.length
       ? [
           "",
