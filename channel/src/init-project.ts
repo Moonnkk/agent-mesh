@@ -220,8 +220,9 @@ async function initAntigravity(projectDir: string, paths: { home: string; config
   writeJsonAtomic(paths.config, newConfig);
   console.log(`  updated ${paths.config}: "agent": "antigravity"${agy ? `, "acp_command": ${agy}` : ""}`);
   const createdProfile = !fs.existsSync(profilePath(project));
-  writeAgentProfile(project);
-  console.log(`  ${createdProfile ? "wrote" : "checked"} ${PROFILE_REL.join("/")} (the runner's agent: only the file tools)`);
+  writeAgentProfile(project, { commands: parsed.acpCommands });
+  const shell = parsed.acpCommands.length ? `the file tools and ${parsed.acpCommands.length} shell command(s) from acp_commands` : "only the file tools";
+  console.log(`  ${createdProfile ? "wrote" : "checked"} ${PROFILE_REL.join("/")} (the runner's agent: ${shell})`);
   fs.writeFileSync(startFile, start.content);
   if (process.platform !== "win32") fs.chmodSync(startFile, 0o755);
   console.log(`  wrote ${startFile}`);

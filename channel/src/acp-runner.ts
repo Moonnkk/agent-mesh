@@ -374,7 +374,7 @@ async function main(): Promise<void> {
     throw new ConfigError(e?.message ?? String(e));
   }
   removeStaleTemps(os.tmpdir());
-  if (writeAgentProfile(project)) log(`Wrote the runner's agent file ${profilePath(project)}.`);
+  if (writeAgentProfile(project, { commands: config.acpCommands })) log(`Wrote the runner's agent file ${profilePath(project)}.`);
   const problems = syncChecks(config, project);
   if (problems.length) throw new ConfigError(`The runner can't start:\n- ${problems.join("\n- ")}`);
   await discordChecks(config, creds);
@@ -444,7 +444,7 @@ async function main(): Promise<void> {
               ],
             },
           ],
-          policy: { projectRoot: project, serverName, writable: config.acpWritable, agentTemp },
+          policy: { projectRoot: project, serverName, writable: config.acpWritable, commands: config.acpCommands, agentTemp },
           model: config.acpModel,
           resumeSessionId: o.resumeSessionId,
           onViolation: o.onViolation,

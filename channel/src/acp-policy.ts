@@ -24,6 +24,7 @@ export type PolicyContext = {
   projectRoot: string; // as configured; realpath'd by the policy
   serverName: string; // this run's random mesh proxy name (AG-M1)
   writable?: string[]; // protected paths the owner unprotected (acp_writable), relative to the project
+  commands?: string[]; // exact shell commands the owner allows (acp_commands); empty or missing: no shell
   // The agent's own TEMP folder, fresh and empty per start: agy reads and writes there without asking (A3 live check).
   agentTemp?: string;
   home?: string; // for tests
@@ -130,6 +131,8 @@ export const isSecretFile = (rel: string[]): boolean => SECRET_FILE.test(rel[rel
 // write_file (whole file) and edit_file (Target → Replacement), both with args.Path (A3 live check).
 const EDIT_TOOLS = new Set(["write_file", "edit_file"]);
 const READ_TOOLS = new Set(["read_file"]);
+// run_command's arguments (A5 live check). Any other key (a working folder, an environment) is refused.
+const RUN_KEYS = new Set(["CommandLine", "WaitMsBeforeAsync", "toolSummary"]);
 
 export function decide(toolCall: AcpToolCall | undefined, requestSessionId: unknown, ctx: PolicyContext): Decision {
   const reject = (label: keyof typeof LABELS, reason: string): Decision => ({ allow: false, label: LABELS[label], reason });
@@ -148,7 +151,17 @@ export function decide(toolCall: AcpToolCall | undefined, requestSessionId: unkn
       (MESH_TOOL_NAMES as readonly string[]).includes(args.ToolName);
     return ok ? { allow: true, label: "", reason: `mesh tool ${args.ToolName}` } : reject("mcp", `MCP call to ${String(args.ServerName)}/${String(args.ToolName)}`);
   }
-  if (name === "run_command") return reject("shell", "shell commands are off in v1");
+  if (name === "run_command") {
+    const allowed = ctx.commands ?? [];
+    if (!allowed.length) return reject("shell", "shell commands are off (acp_commands is empty)");
+    const cmd = args.CommandLine;
+    const raw = toolCall.rawInput;
+    const odd = (o: Record<string, unknown>) => Object.keys(o).some((k) => !RUN_KEYS.has(k));
+    if (typeof cmd !== "string" || odd(args) || (raw && (raw.CommandLine !== cmd || odd(raw)))) return reject("shell", "odd shell request");
+    // The whole line must be one of the owner's entries: nothing added, no second command after a ";".
+    if (!allowed.includes(cmd.trim())) return reject("shell", `not in acp_commands: ${JSON.stringify(cmd.slice(0, 200))}`);
+    return { allow: true, label: "", reason: `allowed command ${cmd.trim()}` };
+  }
   if (typeof name === "string" && (READ_TOOLS.has(name) || EDIT_TOOLS.has(name))) {
     const target = normalizeAgentPath(args.Path, ctx.platform);
     const rawTarget = normalizeAgentPath(toolCall.rawInput?.Path, ctx.platform);

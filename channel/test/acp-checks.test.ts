@@ -33,6 +33,11 @@ test("config: agent kind and ACP keys", () => {
   assert.deepEqual(c.acpWritable, ["package.json"]);
   assert.throws(() => parseConfig({ ...base, agent: "gemini" }), /"agent" must be/);
   assert.throws(() => parseConfig({ ...base, acp_writable: ["../x"] }), /acp_writable/);
+  assert.deepEqual(c.acpCommands, []);
+  assert.deepEqual(parseConfig({ ...base, acp_commands: [" npm.cmd test", "npm.cmd test ", "git status"] }).acpCommands, ["npm.cmd test", "git status"]);
+  for (const bad of ["npm test", [""], ["  "], ["git status\nwhoami"], [1], [Array(201).fill("x").join("")], Array(21).fill("a")]) {
+    assert.throws(() => parseConfig({ ...base, acp_commands: bad }), /acp_commands/, JSON.stringify(bad).slice(0, 40));
+  }
   assert.throws(() => parseConfig({ ...base, acp_writable: [path.resolve("/abs")] }), /acp_writable/);
 });
 
@@ -137,6 +142,10 @@ test("agy settings: hooks, plugins, other agent files and every config folder na
   assert.equal(writeAgentProfile(project), false, "unchanged the second time");
   assert.equal(fs.readFileSync(profilePath(project), "utf8"), profileContent());
   assert.match(profileContent(), /^tools: \[read_file, edit_file, write_file\]$/m);
+  assert.match(profileContent(), /^You can't run shell commands\.$/m);
+  const shell = profileContent({ commands: ["npm.cmd test", "git status"] });
+  assert.match(shell, /^tools: \[read_file, edit_file, write_file, run_command\]$/m);
+  assert.match(shell, /^- `npm\.cmd test`\n- `git status`\n$/m);
   assert.deepEqual(checkAgySettings({ geminiHome: gem, project }), [], "the runner's own agent file is fine");
 
   fs.writeFileSync(path.join(gem, "config", "hooks.json"), JSON.stringify({ lint: { PostToolUse: [] } }));

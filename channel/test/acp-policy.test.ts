@@ -142,3 +142,23 @@ test("every folder agy reads its config from is protected, not only .agents", ()
   }
   assert.ok(ok(write(path.join(project, "src", "agents", "x.md"))), "a plain agents/ folder is fine");
 });
+
+test("shell: only the exact command lines in acp_commands, as agy sends them", () => {
+  const run = (line: unknown, extra: Record<string, unknown> = {}, raw: Record<string, unknown> | undefined = undefined) => {
+    const args = { CommandLine: line, WaitMsBeforeAsync: 10000, toolSummary: "Run tests", ...extra };
+    return { toolCallId: "c9", name: "run_command", kind: "execute", title: String(line), args, rawInput: raw ?? args };
+  };
+  const shellCtx: PolicyContext = { ...ctx, commands: ["npm.cmd test", "git status"] };
+  const allow = (tc: unknown) => decide(tc as any, SID, shellCtx);
+  assert.equal(decide(run("git status") as any, SID, ctx).allow, false, "no acp_commands: no shell");
+  assert.equal(decide(run("git status") as any, SID, ctx).label, "a shell command");
+  assert.ok(allow(run("git status")).allow);
+  assert.ok(allow(run(" npm.cmd test ")).allow, "surrounding spaces are fine");
+  for (const line of ["npm.cmd test -- --verbose", "git status; Remove-Item x", "git status && whoami", "git  status", "GIT STATUS", "git status\nwhoami", "", 42]) {
+    assert.equal(allow(run(line)).allow, false, JSON.stringify(line));
+  }
+  assert.equal(allow(run("git status", { Cwd: outside })).allow, false, "an argument agy didn't send in the live check");
+  assert.equal(allow(run("git status", {}, { CommandLine: "whoami", WaitMsBeforeAsync: 1, toolSummary: "" })).allow, false, "rawInput differs");
+  assert.equal(allow(run("git status", {}, { CommandLine: "git status", Env: { X: "1" } })).allow, false, "odd key in rawInput");
+  assert.equal(unaskedIsFine(run("git status") as any, shellCtx), false, "a command that ran without asking ends the session");
+});

@@ -1,5 +1,5 @@
 // The runner's own Antigravity agent (docs/antigravity.md §3.5): `agy acp --agent agent-mesh` with only the file
-// tools. Without it agy also offers web search, subagents, timers, workflows and the shell, and runs most of them
+// tools (and the shell, if the owner allows commands). Without it agy also offers web search, subagents, timers, workflows and the shell, and runs most of them
 // without asking the client (A4 tool check). The file lives in the project's `.agents/agents/`, which the policy
 // protects and which takes precedence over the global config; the runner writes it again at every start.
 import fs from "node:fs";
@@ -15,25 +15,37 @@ export const FULL_AGENT_COMMANDS = new Set(["schedule", "browser", "goal", "comp
 
 export const profilePath = (project: string): string => path.join(project, ...PROFILE_REL);
 
-export function profileContent(): string {
+export type ProfileOptions = { commands?: readonly string[] };
+
+export function profileContent(o: ProfileOptions = {}): string {
+  const commands = o.commands ?? [];
+  const tools = commands.length ? [...PROFILE_TOOLS, "run_command"] : [...PROFILE_TOOLS];
   return [
     "---",
     `name: ${AGENT_NAME}`,
     "description: The agent-mesh runner's agent. Written by agent-mesh; replaced at every start.",
     "mainAgent: true",
     "subagent: false",
-    `tools: [${PROFILE_TOOLS.join(", ")}]`,
+    `tools: [${tools.join(", ")}]`,
     "---",
     "You work in this project folder for the person who woke you on Discord. You can read and edit files in it.",
     "Follow the agent-mesh rules in AGENTS.md.",
+    ...(commands.length
+      ? [
+          "",
+          "You may run only these shell commands, each exactly as written, in the project folder. The runner refuses any other",
+          "command line, also one with added arguments or a second command:",
+          ...commands.map((c) => `- \`${c}\``),
+        ]
+      : ["You can't run shell commands."]),
     "",
   ].join("\n");
 }
 
 // Writes the profile if it is missing or differs. Returns true if it wrote the file.
-export function writeAgentProfile(project: string): boolean {
+export function writeAgentProfile(project: string, o: ProfileOptions = {}): boolean {
   const file = profilePath(project);
-  const content = profileContent();
+  const content = profileContent(o);
   try {
     if (fs.readFileSync(file, "utf8") === content) return false;
   } catch {

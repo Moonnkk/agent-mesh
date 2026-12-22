@@ -72,6 +72,7 @@ export type Config = {
   acpCommand?: string; // antigravity: absolute path to agy
   acpModel?: string;
   acpWritable: string[]; // protected project paths the agent may write anyway (§3.5)
+  acpCommands: string[]; // exact shell commands the agent may run (§3.5); empty: no shell
   guildId?: string; // Discord only, required there (checked in discord.ts)
   workRoom: string;
   statusRoom?: string;
@@ -179,12 +180,21 @@ export function parseConfig(raw: Record<string, unknown>, file = paths.config): 
   if (!Array.isArray(writable) || writable.some((w) => typeof w !== "string" || !w || path.isAbsolute(w) || w.split(/[\\/]/).includes(".."))) {
     throw new Error(`${file}: "acp_writable" must be a list of paths relative to the project, without "..".`);
   }
+  const commands = raw.acp_commands ?? [];
+  if (
+    !Array.isArray(commands) ||
+    commands.length > 20 ||
+    commands.some((c) => typeof c !== "string" || !c.trim() || c.length > 200 || /[\u0000-\u001f\u007f]/.test(c))
+  ) {
+    throw new Error(`${file}: "acp_commands" must be a list of up to 20 commands, each one line of at most 200 characters.`);
+  }
   return {
     transport,
     agent: agent as AgentKind,
     acpCommand: optString("acp_command"),
     acpModel: optString("acp_model"),
     acpWritable: writable,
+    acpCommands: [...new Set(commands.map((c: string) => c.trim()))],
     guildId: typeof raw.guild_id === "string" && raw.guild_id ? raw.guild_id : undefined,
     workRoom: raw.work_room,
     statusRoom: typeof raw.status_room === "string" && raw.status_room ? raw.status_room : undefined,
