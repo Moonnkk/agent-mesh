@@ -30,11 +30,15 @@ const isFile = (p: string): boolean => {
   }
 };
 
+// The real path, also for 8.3 short names. What doesn't exist yet is added to its deepest existing folder, so that
+// a missing file in a folder with a short name still compares correctly.
 function real(p: string): string {
+  const abs = path.resolve(p);
   try {
-    return fs.realpathSync.native(p); // also resolves 8.3 short names
+    return fs.realpathSync.native(abs);
   } catch {
-    return path.resolve(p);
+    const parent = path.dirname(abs);
+    return parent === abs ? abs : path.join(real(parent), path.basename(abs));
   }
 }
 

@@ -70,6 +70,16 @@ test("folders: nothing the runner runs or keeps lies in the project, and the oth
   assert.equal(isWithin("/a/bc", "/a/b", "linux"), false);
 });
 
+test("folders: a short name in front of a missing file doesn't hide that it is in the project", (t) => {
+  const project = path.join(tmp, "a-long-project-name");
+  fs.mkdirSync(project);
+  const short = path.join(tmp, "A-LONG~1");
+  if (process.platform !== "win32" || !fs.existsSync(short)) return t.skip("no short names here");
+  const ok = { project, command: agy, installDir: path.join(tmp, "agent-mesh"), stateDir: path.join(tmp, "state") };
+  assert.match(checkFolders({ ...ok, stateDir: path.join(short, "new", "state") }).join(), /state folder.*inside the project/);
+  assert.match(checkFolders({ ...ok, project: short, stateDir: path.join(project, "state") }).join(), /state folder.*inside the project/);
+});
+
 test("agy settings: allow rules and MCP servers are refused, broken JSON too", () => {
   const gem = path.join(tmp, "gemini");
   const project = path.join(tmp, "project2");
