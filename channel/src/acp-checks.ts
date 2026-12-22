@@ -2,6 +2,7 @@
 // found, in words the owner can act on; any problem stops the runner. Pure apart from reading files.
 import fs from "node:fs";
 import path from "node:path";
+import { SAFE_GIT_ENV } from "./acp-policy.ts";
 import { PROFILE_REL } from "./acp-profile.ts";
 import type { Config } from "./state.ts";
 
@@ -168,7 +169,7 @@ const NEVER = /TOKEN|SECRET|PASSW|API_?KEY|CREDENTIAL|AGENT_MESH|DISCORD/i;
 export function agentEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) if (v !== undefined && KEEP.has(k.toUpperCase()) && !NEVER.test(k)) out[k] = v;
-  return out;
+  return { ...out, ...SAFE_GIT_ENV };
 }
 
 // AG-M3: can everyone on the server see the work channel? (@everyone's base permissions and its overwrite.)

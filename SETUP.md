@@ -229,7 +229,7 @@ Instead of a Claude Code session, the bot can wake a **Google Antigravity** agen
 
 > Status, 2026-12-21: live-tested on Discord with one bot. It answered as replies, edited a project file, declined a shell command and resumed its conversation after a restart. Not tried yet: a status channel and a second agent next to it.
 
-**What it can and can't do:** it reads and edits files in its project folder and answers in the channel. It **can't run shell commands** (no tests, builds or git) unless you list them (below), has no web search or subagents, can't list or search the project (ask about files by name), can't read or write outside the project, can't read secrets files (`.env`, keys) and can't change its own config files (`.git`, `.agents`, `AGENTS.md`, `package.json`, scripts). The runner refuses those, and the answer says what was blocked. Look at the diff before you run anything it edited.
+**What it can and can't do:** it reads and edits files in its project folder and answers in the channel. It **can't run shell commands** (no tests or builds; read-only git only if you allow it, below), has no web search or subagents, can't list or search the project (ask about files by name), can't read or write outside the project, can't read secrets files (`.env`, keys) and can't change its own config files (`.git`, `.agents`, `AGENTS.md`, `package.json`, scripts). The runner refuses those, and the answer says what was blocked. Look at the diff before you run anything it edited.
 
 1. **Install the Antigravity CLI** and sign in once:
 
@@ -263,13 +263,13 @@ Instead of a Claude Code session, the bot can wake a **Google Antigravity** agen
 
    (With `--home`, the script is in that folder.) Then mention the bot in the work channel. The answer comes as a reply; actions the runner blocked are named in it. `--new-session` at the end of the command starts a fresh conversation instead of resuming the last one.
 
-**Shell commands (optional):** list the exact commands it may run in the bot's `config.json`:
+**Git commands (optional):** to let it see what changed, allow read-only git commands in the bot's `config.json`:
 
 ```json
-"acp_commands": ["npm.cmd test", "git status", "git diff"]
+"acp_commands": ["git status", "git diff", "git log --oneline -20"]
 ```
 
-Then restart the agent. It may run only these lines, exactly; anything else is still refused. On Windows write `npm.cmd test`, not `npm test`, if PowerShell blocks scripts on your machine ("running scripts is disabled"). **Know what you allow:** `npm test` or a build runs project code, which the agent can edit, with your Windows user's rights, so it can then do anything you can, outside the project too. Only list such commands for projects whose content you trust. `git status`, `git diff` and `git log` only read.
+Then restart the agent. Allowed are only `git status`, `git diff`, `git diff --stat`, `git diff --staged` and `git log --oneline -20`, each exactly. Anything else, also tests and builds, is refused, because those run project code the agent can edit. Run tests yourself after looking at the diff.
 
 **If it refuses to start:** the message says why. Most often:
 

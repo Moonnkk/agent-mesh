@@ -7,6 +7,23 @@ import path from "node:path";
 
 export const MESH_TOOL_NAMES = ["mesh_send", "mesh_history", "agent_status"] as const;
 
+// The only shell commands acp_commands may list (A5): git commands that only read and run no project code. Tests
+// and builds are left out on purpose: they run code the agent can edit. The runner also sets SAFE_GIT_ENV for the
+// agent, so git can't be tricked into running a program by a fake repository the agent writes into the project.
+export const READ_ONLY_COMMANDS = ["git status", "git diff", "git diff --stat", "git diff --staged", "git log --oneline -20"] as const;
+export const SAFE_GIT_ENV: Record<string, string> = {
+  // A folder with HEAD, objects/ and refs/ counts as a repository to git, and its config can name programs (for
+  // example core.fsmonitor, which git status runs). "explicit": only with --git-dir, never by discovery.
+  GIT_CONFIG_COUNT: "2",
+  GIT_CONFIG_KEY_0: "safe.bareRepository",
+  GIT_CONFIG_VALUE_0: "explicit",
+  GIT_CONFIG_KEY_1: "core.fsmonitor",
+  GIT_CONFIG_VALUE_1: "false",
+  GIT_OPTIONAL_LOCKS: "0", // git status doesn't write the index
+  GIT_PAGER: "cat",
+  GIT_TERMINAL_PROMPT: "0",
+};
+
 // The tool call inside a permission request or a session/update.
 export type AcpToolCall = {
   toolCallId?: string;
@@ -24,7 +41,7 @@ export type PolicyContext = {
   projectRoot: string; // as configured; realpath'd by the policy
   serverName: string; // this run's random mesh proxy name (AG-M1)
   writable?: string[]; // protected paths the owner unprotected (acp_writable), relative to the project
-  commands?: string[]; // exact shell commands the owner allows (acp_commands); empty or missing: no shell
+  commands?: string[]; // the read-only git commands the owner allows (acp_commands); empty or missing: no shell
   // The agent's own TEMP folder, fresh and empty per start: agy reads and writes there without asking (A3 live check).
   agentTemp?: string;
   home?: string; // for tests
@@ -159,7 +176,10 @@ export function decide(toolCall: AcpToolCall | undefined, requestSessionId: unkn
     const odd = (o: Record<string, unknown>) => Object.keys(o).some((k) => !RUN_KEYS.has(k));
     if (typeof cmd !== "string" || odd(args) || (raw && (raw.CommandLine !== cmd || odd(raw)))) return reject("shell", "odd shell request");
     // The whole line must be one of the owner's entries: nothing added, no second command after a ";".
-    if (!allowed.includes(cmd.trim())) return reject("shell", `not in acp_commands: ${JSON.stringify(cmd.slice(0, 200))}`);
+    const line = cmd.trim();
+    if (!allowed.includes(line) || !(READ_ONLY_COMMANDS as readonly string[]).includes(line)) {
+      return reject("shell", `not in acp_commands: ${JSON.stringify(cmd.slice(0, 200))}`);
+    }
     return { allow: true, label: "", reason: `allowed command ${cmd.trim()}` };
   }
   if (typeof name === "string" && (READ_TOOLS.has(name) || EDIT_TOOLS.has(name))) {

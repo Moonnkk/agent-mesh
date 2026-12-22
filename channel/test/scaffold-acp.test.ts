@@ -81,13 +81,13 @@ test("init-project --agent antigravity needs a Discord config; a Claude agent ca
 });
 
 test("init-project --agent antigravity: the agent file gets the shell only with acp_commands", () => {
-  const m = machine({ ...discord, acp_commands: ["npm.cmd test"] });
+  const m = machine({ ...discord, acp_commands: ["git status"] });
   const r = m.run("--agent", "antigravity");
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /the file tools and 1 shell command\(s\) from acp_commands/);
   const profile = fs.readFileSync(path.join(m.project, ".agents", "agents", "agent-mesh.md"), "utf8");
   assert.match(profile, /^tools: \[read_file, edit_file, write_file, run_command\]$/m);
-  assert.match(profile, /^- `npm\.cmd test`$/m);
+  assert.match(profile, /^- `git status`$/m);
 });
 
 test("AGENTS.md block: appended, replaced between the markers", () => {

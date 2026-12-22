@@ -148,13 +148,15 @@ test("shell: only the exact command lines in acp_commands, as agy sends them", (
     const args = { CommandLine: line, WaitMsBeforeAsync: 10000, toolSummary: "Run tests", ...extra };
     return { toolCallId: "c9", name: "run_command", kind: "execute", title: String(line), args, rawInput: raw ?? args };
   };
+  // npm.cmd test can't come from parseConfig; listed here anyway, the policy still refuses it (READ_ONLY_COMMANDS).
   const shellCtx: PolicyContext = { ...ctx, commands: ["npm.cmd test", "git status"] };
   const allow = (tc: unknown) => decide(tc as any, SID, shellCtx);
   assert.equal(decide(run("git status") as any, SID, ctx).allow, false, "no acp_commands: no shell");
   assert.equal(decide(run("git status") as any, SID, ctx).label, "a shell command");
   assert.ok(allow(run("git status")).allow);
-  assert.ok(allow(run(" npm.cmd test ")).allow, "surrounding spaces are fine");
-  for (const line of ["npm.cmd test -- --verbose", "git status; Remove-Item x", "git status && whoami", "git  status", "GIT STATUS", "git status\nwhoami", "", 42]) {
+  assert.ok(allow(run(" git status ")).allow, "surrounding spaces are fine");
+  assert.equal(allow(run("git diff")).allow, false, "read-only, but not in this acp_commands");
+  for (const line of ["npm.cmd test", "npm.cmd test -- --verbose", "git status; Remove-Item x", "git status && whoami", "git  status", "GIT STATUS", "git status\nwhoami", "", 42]) {
     assert.equal(allow(run(line)).allow, false, JSON.stringify(line));
   }
   assert.equal(allow(run("git status", { Cwd: outside })).allow, false, "an argument agy didn't send in the live check");

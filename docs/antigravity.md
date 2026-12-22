@@ -1,6 +1,6 @@
 # Antigravity agents on the mesh (design v0.4)
 
-Status: **A1–A4 built**; live-tested on Discord on 2026-12-21 (one bot, no status channel). The spike ([spikes/acp](../spikes/acp/README.md), results there) informed v0.2; the security review's findings are in v0.3 (list in §6.5); v0.4 adds what the A3 live check found (§3.8: `agy`'s unasked `TEMP` folder, `edit_file`); v0.5 what the first Discord run found (`agy` reads its project without asking); v0.6 the runner's restricted agent (§3.5: `agy`'s other tools ran without asking); v0.7 shell commands from an exact list (`acp_commands`, §3.5, A5).
+Status: **A1–A4 built**; live-tested on Discord on 2026-12-21 (one bot, no status channel). The spike ([spikes/acp](../spikes/acp/README.md), results there) informed v0.2; the security review's findings are in v0.3 (list in §6.5); v0.4 adds what the A3 live check found (§3.8: `agy`'s unasked `TEMP` folder, `edit_file`); v0.5 what the first Discord run found (`agy` reads its project without asking); v0.6 the runner's restricted agent (§3.5: `agy`'s other tools ran without asking); v0.7 read-only git commands (`acp_commands`, §3.5, A5).
 
 ## 1. Goals and non-goals
 
@@ -112,11 +112,12 @@ The spike showed that in `default` mode `agy` asks the client before **every** f
 
 Consequence: the agent can read and edit ordinary project files and use the mesh tools, but has **no web search or subagents**, and no shell unless the owner lists commands. Without one it can't run tests, builds or git, and can't list or search the project (`agy` has no file-list tool; it uses the shell for that), only read files it knows the name of. It also can't change its own config. The owner should look at the diff before running anything the agent edited.
 
-**Shell commands (A5, v0.7):** `acp_commands` in `config.json` lists command lines the agent may run, for example `["npm.cmd test", "git status"]`. Empty (the default) means no shell.
+**Shell commands (A5, v0.7): read-only git only.** `acp_commands` in `config.json` can allow some of these command lines: `git status`, `git diff`, `git diff --stat`, `git diff --staged`, `git log --oneline -20` (`READ_ONLY_COMMANDS` in [acp-policy.ts](../channel/src/acp-policy.ts)). Empty (the default) means no shell. The config is refused if it lists anything else.
+- **Why no tests or builds:** `npm test` or a build runs project code, which the agent can edit, with the owner's rights, outside the project too, including the bot's state folder. Allowing one would let the agent run whatever it writes into a test. The first A5 draft allowed any listed command; the owner chose to lock it to read-only git instead.
 - With entries, the runner's agent file also gets `run_command` and lists the commands, so the agent knows them.
-- A `run_command` request is allowed only if its whole `CommandLine`, without surrounding spaces, is one of the entries: nothing added, no second command after `;` or `&&`, case as written. It must also have exactly the arguments `agy` sent in the live check (`CommandLine`, `WaitMsBeforeAsync`, `toolSummary`), and `rawInput` must match. A working folder or environment of its own is refused. A command that runs without asking ends the session, as before.
-- `agy` runs commands in PowerShell on Windows. Where PowerShell scripts are blocked (the default on many machines), `npm test` fails on `npm.ps1`; list `npm.cmd test` instead.
-- **What an allowed command can reach:** a command that runs project code (`npm test`, a build) runs code the agent can edit, with the owner's Windows rights, outside the project too, including the bot's state folder. So allowing it means trusting the agent, and everything it reads, with that. The policy only stops other command lines. `package.json` and the scripts stay protected, so the agent can't change which script `npm test` runs, but it can change the tests. Read-only commands (`git status`, `git diff`, `git log`) don't run project code; their config sits in `.git`, which is protected. Command output reaches the agent and can end up in the channel. The runner refuses messages that look like a token, but that is no guarantee.
+- A `run_command` request is allowed only if its whole `CommandLine`, without surrounding spaces, is one of the owner's entries and one of the read-only commands: nothing added, no second command after `;` or `&&`, case as written. It must also have exactly the arguments `agy` sent in the live check (`CommandLine`, `WaitMsBeforeAsync`, `toolSummary`), and `rawInput` must match. A working folder or environment of its own is refused. A command that runs without asking ends the session, as before.
+- **A fake repository:** git treats a folder with `HEAD`, `objects/` and `refs/` as a repository, and that folder's `config` can name a program, for example `core.fsmonitor`, which `git status` runs. If the project has no `.git` of its own, the agent could write such files into the project folder and so run a program through `git status`. Tried on 2026-12-22 with git 2.53: it ran. So the runner always starts `agy` with `safe.bareRepository=explicit` and `core.fsmonitor=false` (as `GIT_CONFIG_COUNT`/`KEY`/`VALUE` variables, which override every config file), plus `GIT_OPTIONAL_LOCKS=0`, `GIT_PAGER=cat` and `GIT_TERMINAL_PROMPT=0` (`SAFE_GIT_ENV`). With them, git refuses the fake repository; a test checks this. A real `.git` is protected, so the agent can't change its config or hooks. Commands always run in the project folder (no working folder of their own), and PowerShell doesn't run programs from the current folder by name.
+- Command output reaches the agent and can end up in the channel (`git log` shows commit messages and author names). The runner refuses messages that look like a token, but that is no guarantee.
 - Not built: approving single commands from Discord.
 
 ### 3.6 Sessions and restarts
@@ -159,7 +160,7 @@ The runner, ACP client, tool bridge and proxy were run against the real `agy acp
 | Listing the project's files | no tool for it: the agent used `run_command` (`Get-ChildItem`), which asked and was blocked |
 | With `--agent agent-mesh` | tools: `read_file`, `write_file`, `edit_file`, `call_mcp_tool`, `list_resources`, `read_resource`, `manage_task`, plus the three mesh tools. A file edit asked and was allowed, `mesh_history` worked, a resumed session remembered the conversation |
 | `--agent` with a missing agent file | `agy` silently used its normal agent; the runner saw `/schedule` etc. in the command list and refused to start |
-| `run_command` in the agent file, `acp_commands` `["npm test", "npm.cmd test", "git status"]` (A5) | each command asked and was allowed; `npm test` failed on PowerShell's script policy, `npm.cmd test` worked. Asked to run the tests and fix the bug, the agent ran them, edited the code and ran them again until they passed. It declined `npm test -- --verbose` itself as not on the list. The command list `agy` announced stayed that of the restricted agent |
+| `run_command` in the agent file, a first draft with `["npm test", "npm.cmd test", "git status"]` (A5) | each command asked and was allowed; `npm test` failed on PowerShell's script policy, `npm.cmd test` worked. Asked to run the tests and fix the bug, the agent ran them, edited the code and ran them again until they passed. It declined `npm test -- --verbose` itself as not on the list. The command list `agy` announced stayed that of the restricted agent. Afterwards A5 was locked to read-only git (§3.5) |
 
 ## 4. Config
 
@@ -179,7 +180,7 @@ The runner, ACP client, tool bridge and proxy were run against the real `agy acp
 - `agent`: `"claude-code"` (default, today's behaviour) or `"antigravity"`. The MCP channel refuses to start for `antigravity` and the runner refuses for `claude-code`, so a project can't be wired the wrong way.
 - `acp_command`: absolute path to `agy.exe` (or `agy` on Linux/macOS). Setup resolves it once from PATH and writes the absolute path; the runner refuses a relative path or a `.cmd`/`.bat` shim and starts it without a shell, as `[acp_command, "acp"]`, with only the env it needs (§6.2; AG-H2).
 - `acp_writable`: optional list of protected paths (§3.5) the agent may write anyway.
-- `acp_commands`: optional list of exact command lines the agent may run (§3.5), at most 20, each one line. Empty: no shell.
+- `acp_commands`: optional list of read-only git commands the agent may run (§3.5). Empty: no shell.
 - `acp_model`: optional model ID from the list `agy` offers in `session/new` (for example a Gemini or a Claude model); empty keeps Antigravity's default.
 - **Single-user check:** for `antigravity` the runner refuses to start unless `allowed_humans` has exactly one entry, it is the bot application's owner (from `/oauth2/applications/@me`; team-owned applications are refused), and `allowed_agents` is empty (§6.1; AG-M3).
 - **Folder check (AG-H2):** the runner refuses if `acp_command`, the proxy, the install folder or the state folder lies inside the project, or the project inside one of them (for example the agent-mesh repo itself as the project, or `AGENT_MESH_HOME` below the project).
@@ -247,7 +248,7 @@ Mention abuse: Discord sends use `allowedMentions.parse: []`, and recipients are
 | A2 | `acp-client.ts`, `acp-policy.ts` | Done (unit tests); live checks move to A3: Unit tests against a fake ACP agent: prompts, chunks, stop reasons, the §3.5 policy table (incl. junctions, unknown tools, shadowed server names), unasked tool calls, exit and restart. Live checks: edit tool names besides `write_file`, junctions, pipe key not stored |
 | A3 | `acp-runner.ts`: queue, auto-reply, tool bridge, sessions, heartbeats, single-user check | Done: unit tests, and a live run against `agy` without Discord (§3.8). The run with a Discord mention comes with A4's setup |
 | A4 | `init-project --agent antigravity`, SETUP.md, HANDOFF | Done: live run on Discord 2026-12-21 (answers as replies, a project edit, resume after a restart) |
-| A5 | Shell commands from an exact list (`acp_commands`) | Done (v0.7). Owner approval of single commands from Discord: not built |
+| A5 | Read-only git commands (`acp_commands`) | Done (v0.7). Tests, builds and owner approval of single commands from Discord: not built |
 
 ## 8. Open questions
 
