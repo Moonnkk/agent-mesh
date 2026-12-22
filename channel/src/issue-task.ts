@@ -146,7 +146,7 @@ export const validBranch = (b: string): boolean =>
 
 // A refused access can mean a suspended account, and a second suspension is permanent: nothing may start again
 // before the owner looked at it.
-const ACCESS_REFUSED = /\b403\b|PERMISSION_DENIED|terms of service|(service|account)[^.\n]{0,40}(disabled|suspended)/i;
+const ACCESS_REFUSED = /(?<!\.\w{1,4}:)\b403\b|PERMISSION_DENIED|terms of service|(service|account)[^.\n]{0,40}(disabled|suspended)/i;
 const SIGNED_OUT = /\b401\b|UNAUTHENTICATED|not (signed|logged) in|sign ?in (again|to|first)|login required/i;
 const QUOTA = /\b429\b|RESOURCE_EXHAUSTED|quota|rate limit/i;
 export function classifyFailure(text: string): "access" | "signed_out" | "quota" | "other" {

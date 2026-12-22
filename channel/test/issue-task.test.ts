@@ -322,6 +322,8 @@ test("small parts", () => {
   assert.equal(defaultBranch({ ...issue, title: "???" }), "antigravity/5");
   assert.equal(checkIssue(issue, ["a"]), undefined);
   assert.equal(classifyFailure("HTTP 403"), "access");
+  assert.equal(classifyFailure(`{"code":403}`), "access");
+  assert.equal(classifyFailure("E1222 server.go:403] stream closed"), "other");
   assert.equal(classifyFailure("please sign in again"), "signed_out");
   assert.equal(classifyFailure("spawn ENOENT"), "other");
   assert.equal(runsInLastDay([{ ts: 0 } as any], 24 * 3600_000), 0);
