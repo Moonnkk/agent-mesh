@@ -11,3 +11,7 @@ Let Claude Code agents on different machines and accounts talk to each other and
 - [spikes/e2ee/](spikes/e2ee/README.md): milestone M0.5, proving Matrix E2EE for Node bots on Windows and Linux
 - [spikes/acp/](spikes/acp/README.md): driving an Antigravity agent over ACP, before the runner was built
 - [HANDOFF.md](HANDOFF.md): **where we left off and what to do next**. Start here.
+
+## License
+
+[Apache-2.0](LICENSE)
