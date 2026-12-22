@@ -42,7 +42,7 @@ export type TasksConfig = {
 
 export type Run = { ts: number; repo: string; issue: number; branch: string; status: string; pr?: string };
 
-export type Status = "pr_opened" | "pr_updated" | "blocked" | "no_changes" | "failed" | "refused" | "paused" | "dry_run";
+export type Status = "ok" | "pr_opened" | "pr_updated" | "blocked" | "no_changes" | "failed" | "refused" | "paused" | "dry_run";
 export type Result = {
   status: Status;
   message: string;
@@ -620,7 +620,7 @@ function setup(d: Deps, folder: string, tools: Tool[]): Result {
   if (problems.length) throw new TaskError(problems.join("\n"));
   fs.mkdirSync(d.home, { recursive: true });
   fs.writeFileSync(f.config, JSON.stringify(raw, null, 2) + "\n");
-  return { status: "dry_run", message: `${name} is set up in ${f.config}: issues by ${config.repos[name].authors.join(", ")} with the label "${LABEL}", ${config.daily_limit} runs in 24 hours, ${config.runs_per_issue} per issue.` };
+  return { status: "ok", message: `${name} is set up in ${f.config}: issues by ${config.repos[name].authors.join(", ")} with the label "${LABEL}", ${config.daily_limit} runs in 24 hours, ${config.runs_per_issue} per issue.` };
 }
 
 function status(d: Deps): Result {
@@ -631,7 +631,7 @@ function status(d: Deps): Result {
   for (const r of runs.slice(-10)) log(`${new Date(r.ts).toISOString()} ${r.repo} issue ${r.issue}: ${r.status}${r.pr ? ` ${r.pr}` : ""}`);
   const paused = fs.existsSync(f.paused);
   return {
-    status: paused ? "paused" : "dry_run",
+    status: paused ? "paused" : "ok",
     message: paused ? fs.readFileSync(f.paused, "utf8").trim() : `Ready: ${today} of ${config.daily_limit} runs used in the last 24 hours.`,
     runs_last_24h: today,
   };
@@ -692,6 +692,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     .catch((e: any): Result => ({ status: e instanceof TaskError ? e.status : "failed", message: String(e?.message ?? e) }))
     .then((r) => {
       process.stdout.write(JSON.stringify(r) + "\n");
-      process.exitCode = ["pr_opened", "pr_updated", "dry_run"].includes(r.status) ? 0 : 1;
+      process.exitCode = ["ok", "pr_opened", "pr_updated", "dry_run"].includes(r.status) ? 0 : 1;
     });
 }
