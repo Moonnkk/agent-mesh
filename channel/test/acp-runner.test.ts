@@ -5,7 +5,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 import type { ToolCallResult } from "../src/acp-bridge.ts";
 import type { TurnResult } from "../src/acp-client.ts";
-import { AcpRunner, blockedLine, foldQueue, removeStaleTemps, splitAnswer, type AgentLike, type RunnerOptions } from "../src/acp-runner.ts";
+import { AcpRunner, blockedLine, foldQueue, splitAnswer, type AgentLike, type RunnerOptions } from "../src/acp-runner.ts";
+import { removeStaleTemps } from "../src/acp-temp.ts";
 import type { ChannelPayload } from "../src/format.ts";
 import { tempDir } from "./temp-dir.ts";
 

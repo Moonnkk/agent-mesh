@@ -77,7 +77,9 @@ const PROTECTED_DIRS = new Set([
 ]);
 const PROTECTED_FILES = new Set([
   ".mcp.json", "agents.md", "agent.md", "gemini.md", "claude.md", "claude.local.md", ".cursorrules", ".windsurfrules", "package.json",
-  ".gitconfig", ".gitmodules", ".npmrc", ".yarnrc", ".yarnrc.yml", ".pnpmfile.cjs",
+  ".gitconfig", ".gitmodules", ".gitattributes", ".lfsconfig",
+  "gdlintrc", ".gdlintrc", "gdformatrc", ".gdformatrc", // gdtoolkit loads them with a YAML loader that can run code
+  ".npmrc", ".yarnrc", ".yarnrc.yml", ".pnpmfile.cjs",
 ]);
 // Files Windows or Python runs by themselves. cmd looks in the current folder first, so a git.vbs in the project
 // would run when the owner types "git" there.

@@ -1,6 +1,6 @@
 # Antigravity agents on the mesh (design v0.4)
 
-Status: **A1–A4 built**; live-tested on Discord on 2026-12-21 (one bot, no status channel). The spike ([spikes/acp](../spikes/acp/README.md), results there) informed v0.2; the security review's findings are in v0.3 (list in §6.5); v0.4 adds what the A3 live check found (§3.8: `agy`'s unasked `TEMP` folder, `edit_file`); v0.5 what the first Discord run found (`agy` reads its project without asking); v0.6 the runner's restricted agent (§3.5: `agy`'s other tools ran without asking); v0.7 read-only git commands (`acp_commands`, §3.5, A5); v0.8 the findings of a second security review (§6.6).
+Status: **A1–A4 built**; live-tested on Discord on 2026-12-21 (one bot, no status channel). The spike ([spikes/acp](../spikes/acp/README.md), results there) informed v0.2; the security review's findings are in v0.3 (list in §6.5); v0.4 adds what the A3 live check found (§3.8: `agy`'s unasked `TEMP` folder, `edit_file`); v0.5 what the first Discord run found (`agy` reads its project without asking); v0.6 the runner's restricted agent (§3.5: `agy`'s other tools ran without asking); v0.7 read-only git commands (`acp_commands`, §3.5, A5); v0.8 the findings of a second security review (§6.6); v0.9 tickets from GitHub issues, without Discord (§9).
 
 ## 1. Goals and non-goals
 
@@ -198,7 +198,7 @@ The runner, ACP client, tool bridge and proxy were run against the real `agy acp
 
 ### 6.1 Single user, consumer plan
 
-A forum answer (2026-12-09, not a formal ToS) allows driving the unmodified `agy` from another local program on a consumer plan for "your own single-user workflow", without token extraction, account pooling or proxying the model. The runner fits that only if the owner is the only one who can wake it, hence the single-user check in §4. It starts the official binary unmodified, never reads Antigravity's credentials, and doesn't expose the model to anyone else.
+Google's [FAQ](https://antigravity.google/docs/faq) (read 2026-12-22) permits running the unmodified `agy` through its supported interfaces: headless, over ACP, and as a tool or subagent of another harness. Not permitted: using its credentials in other software, changing or bypassing its runtime, using it as a raw model proxy, and sharing or pooling accounts. Neither the FAQ nor the page on [unattended runs](https://antigravity.google/docs/learn/permissions-and-unattended-runs/) states a limit for automated use. Users still report suspensions with similar setups, which is why §9 has brakes. The runner fits these rules that only if the owner is the only one who can wake it, hence the single-user check in §4. It starts the official binary unmodified, never reads Antigravity's credentials, and doesn't expose the model to anyone else.
 
 Waking isn't the only way in (AG-M3): other members of the Discord server can't wake the agent, but they can put text in the channel that the agent reads through `mesh_history`, and they can read what it posts. So:
 
@@ -270,3 +270,32 @@ Open: other folders git ignores (for example `dist/`) can be written and don't s
 2. New messages during a running turn: ACP has no "append to running turn", so they wait in the queue (§3.2). Cancelling and re-prompting is possible but loses work; v1 queues.
 3. ~~Other edit tools~~: `edit_file` (A3 live check, §3.8), with an absolute `Path` like `write_file`. Tool names not seen yet stay rejected.
 4. Later: agent-to-agent with Antigravity agents, and whether that needs a `GEMINI_API_KEY` instead of the consumer plan.
+
+## 9. Tickets from GitHub issues (`issue-task`)
+
+A project's lead agent (for example Claude Code) hands a ticket to Antigravity with one command and gets a pull request back. No Discord, no second bot, and nothing that polls: the command is the trigger, and it ends when the work does.
+
+```
+lead agent ── npm run issue-task --issue 12 ──▶ issue-task.ts
+                                                 ├─ gh: read the issue, check author, label, state
+                                                 ├─ git: fresh worktree from the default branch
+                                                 ├─ agy acp (restricted agent, file tools only, §3.5)
+                                                 ├─ check every changed file again, run the formatter and linter
+                                                 └─ git commit + push, gh pr create ("Closes #12")
+```
+
+**Who does what.** Antigravity reads and writes files in the worktree and nothing else: no shell, no web, no GitHub. It can't run tests, so CI is the first run. The command does the rest and never merges. A second run with `--note-file` puts corrections on the same branch.
+
+**What starts a run.** Only an open issue with the label `agent:antigravity`, written by an account in `authors`, in a repository the owner set up. GitHub names the author of an issue, not who edited it: anyone with write access to the repository can change the text. Don't set it up for repositories where you don't trust those people.
+
+**Brakes**, all in code and stored in `~/.agent-mesh-tasks` (outside every project):
+
+- One run at a time (lock file).
+- `daily_limit` (5) runs in any 24 hours, all repositories together; `runs_per_issue` (2), then the ticket goes back to the lead. Failed runs count. An unreadable history stops everything.
+- If Google refuses access (403, `PERMISSION_DENIED`, a Terms of Service message), `PAUSED.txt` is written and every later run is refused until the owner deletes it. The command never retries: a suspension after a reinstatement is reported to be permanent.
+
+**Checks before the commit**, on top of the policy per call: only added or edited ordinary files (no deletions, links or new executables); no protected or secrets files; nothing that looks like a token; no local paths. Any violation of §3.5 discards the run. In the pull request the agent's words are quoted, and can't mention people or close other issues.
+
+**Tools** (`tools` in the config: formatter, linter) get the changed files as arguments and run in the owner's checkout, because they look for their settings in the current folder and those can run code (`gdlintrc` is loaded with an unsafe YAML loader). They must not run project code: a test runner doesn't belong there. If one complains, the agent gets its output, twice at most; after that the pull request is a draft.
+
+**Live check** (2026-12-22, `agy` 1.6.1, a local repository and a stand-in for `gh`): a small GDScript class with tests took 86 s, a correction 39 s, both clean in `gdformat` and `gdlint`. It found two bugs, both fixed: the worktree was deleted while `agy` still locked it, and `agy` links files with their full local path.
