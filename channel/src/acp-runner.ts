@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startBridge, newPipePath, type ToolCallResult } from "./acp-bridge.ts";
-import { agentEnv, checkAgySettings, checkFolders, checkRunnerConfig, everyoneCanView, onlyTrustedHistory, ownerFromApplication } from "./acp-checks.ts";
+import { agentEnv, checkAgySettings, checkFolders, checkGitCommands, checkRunnerConfig, everyoneCanView, onlyTrustedHistory, ownerFromApplication } from "./acp-checks.ts";
 import { AcpAgent, type TurnResult } from "./acp-client.ts";
 import { AGENT_NAME, profilePath, writeAgentProfile } from "./acp-profile.ts";
 import type { Decision } from "./acp-policy.ts";
@@ -341,6 +341,7 @@ function syncChecks(config: Config, project: string): string[] {
   return [
     ...checkRunnerConfig(config),
     ...checkFolders({ project, command: config.acpCommand, installDir, stateDir: paths.home }),
+    ...checkGitCommands({ project, commands: config.acpCommands }),
     ...checkAgySettings({ geminiHome: path.join(os.homedir(), ".gemini"), project }),
   ];
 }
@@ -374,7 +375,7 @@ async function main(): Promise<void> {
     throw new ConfigError(e?.message ?? String(e));
   }
   removeStaleTemps(os.tmpdir());
-  if (writeAgentProfile(project)) log(`Wrote the runner's agent file ${profilePath(project)}.`);
+  if (writeAgentProfile(project, { commands: config.acpCommands })) log(`Wrote the runner's agent file ${profilePath(project)}.`);
   const problems = syncChecks(config, project);
   if (problems.length) throw new ConfigError(`The runner can't start:\n- ${problems.join("\n- ")}`);
   await discordChecks(config, creds);
@@ -444,7 +445,7 @@ async function main(): Promise<void> {
               ],
             },
           ],
-          policy: { projectRoot: project, serverName, writable: config.acpWritable, agentTemp },
+          policy: { projectRoot: project, serverName, writable: config.acpWritable, commands: config.acpCommands, agentTemp },
           model: config.acpModel,
           resumeSessionId: o.resumeSessionId,
           onViolation: o.onViolation,

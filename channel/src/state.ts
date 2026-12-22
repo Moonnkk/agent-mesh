@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { READ_ONLY_COMMANDS } from "./acp-policy.ts";
 import { isTransportKind, isUserId, USER_ID_SHAPE, type TransportKind } from "./transport.ts";
 
 const home = path.resolve(process.env.AGENT_MESH_HOME || path.join(os.homedir(), ".agent-mesh"));
@@ -72,6 +73,7 @@ export type Config = {
   acpCommand?: string; // antigravity: absolute path to agy
   acpModel?: string;
   acpWritable: string[]; // protected project paths the agent may write anyway (§3.5)
+  acpCommands: string[]; // read-only git commands the agent may run (§3.5, READ_ONLY_COMMANDS); empty: no shell
   guildId?: string; // Discord only, required there (checked in discord.ts)
   workRoom: string;
   statusRoom?: string;
@@ -179,12 +181,17 @@ export function parseConfig(raw: Record<string, unknown>, file = paths.config): 
   if (!Array.isArray(writable) || writable.some((w) => typeof w !== "string" || !w || path.isAbsolute(w) || w.split(/[\\/]/).includes(".."))) {
     throw new Error(`${file}: "acp_writable" must be a list of paths relative to the project, without "..".`);
   }
+  const commands = raw.acp_commands ?? [];
+  if (!Array.isArray(commands) || commands.some((c) => typeof c !== "string" || !(READ_ONLY_COMMANDS as readonly string[]).includes(c.trim()))) {
+    throw new Error(`${file}: "acp_commands" may only list these read-only git commands: ${READ_ONLY_COMMANDS.map((c) => JSON.stringify(c)).join(", ")}. Tests and builds can't be allowed: they run code the agent can edit.`);
+  }
   return {
     transport,
     agent: agent as AgentKind,
     acpCommand: optString("acp_command"),
     acpModel: optString("acp_model"),
     acpWritable: writable,
+    acpCommands: [...new Set(commands.map((c: string) => c.trim()))],
     guildId: typeof raw.guild_id === "string" && raw.guild_id ? raw.guild_id : undefined,
     workRoom: raw.work_room,
     statusRoom: typeof raw.status_room === "string" && raw.status_room ? raw.status_room : undefined,

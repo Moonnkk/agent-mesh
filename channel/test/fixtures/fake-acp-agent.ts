@@ -104,6 +104,10 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       return send({ id: msg.id, result: { sessionId: sid } });
     }
     case "session/load":
+      if (process.env.FAKE_LOAD_FAILS) {
+        sendCommands(p.sessionId, ["plan", "learn", "usage"]);
+        return send({ id: msg.id, error: { code: -32000, message: "can't load" } });
+      }
       if (!sessions.includes(p.sessionId)) return send({ id: msg.id, error: { code: -32002, message: "no such session" } });
       // Replay of the old conversation, which the client must not act on.
       update(p.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "OLD ANSWER" } });

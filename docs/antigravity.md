@@ -1,6 +1,6 @@
 # Antigravity agents on the mesh (design v0.4)
 
-Status: **A1–A4 built**; live-tested on Discord on 2026-12-21 (one bot, no status channel). The spike ([spikes/acp](../spikes/acp/README.md), results there) informed v0.2; the security review's findings are in v0.3 (list in §6.5); v0.4 adds what the A3 live check found (§3.8: `agy`'s unasked `TEMP` folder, `edit_file`); v0.5 what the first Discord run found (`agy` reads its project without asking); v0.6 the runner's restricted agent (§3.5: `agy`'s other tools ran without asking).
+Status: **A1–A4 built**; live-tested on Discord on 2026-12-21 (one bot, no status channel). The spike ([spikes/acp](../spikes/acp/README.md), results there) informed v0.2; the security review's findings are in v0.3 (list in §6.5); v0.4 adds what the A3 live check found (§3.8: `agy`'s unasked `TEMP` folder, `edit_file`); v0.5 what the first Discord run found (`agy` reads its project without asking); v0.6 the runner's restricted agent (§3.5: `agy`'s other tools ran without asking); v0.7 read-only git commands (`acp_commands`, §3.5, A5); v0.8 the findings of a second security review (§6.6).
 
 ## 1. Goals and non-goals
 
@@ -101,7 +101,7 @@ The spike showed that in `default` mode `agy` asks the client before **every** f
 | `run_command`, anything outside the project, other MCP servers, unknown tool names or request shapes | reject |
 
 - **Inside the project:** the realpath of the target (or of its nearest existing parent, for new files) is inside the realpath of the project, and no path component is a symlink, junction or other reparse point.
-- **Protected, never written:** `.git/**`, `.gemini/**`, `.agents/**`, `.claude/**`, `.vscode/**`, `.idea/**`, `.mcp.json`, `AGENTS.md`, `GEMINI.md`, `CLAUDE.md`, `*.cmd`, `*.bat`, `*.ps1`, `*.sh`, `package.json` (scripts run code). The owner can unprotect paths in `config.json` (`acp_writable`), knowingly.
+- **Protected, never written:** `.git/**`, `.gemini/**`, `.agents/**`, `.claude/**`, `.vscode/**`, `.idea/**`, `.mcp.json`, `AGENTS.md`, `GEMINI.md`, `CLAUDE.md`, `package.json` (scripts run code), files that Windows runs by themselves (`*.cmd`, `*.ps1`, `*.vbs`, `*.exe`, `*.lnk`, …), and since v0.8 also `node_modules/`, virtual environments, `.github/`, `.husky/` and other tools' config. The full list is in [acp-policy.ts](../channel/src/acp-policy.ts). The owner can unprotect paths in `config.json` (`acp_writable`), knowingly.
 - Allow answers use the `allow_once` option only, never an `allow_always` (it could be saved as a rule; `agy` 1.6.1 only offered `allow_once` and `reject_once`). A request without a matching option is cancelled.
 - Rejected requests are counted per turn and named in the answer's status line ("2 actions were blocked: a shell command, a file outside the project"), so the owner sees why something didn't happen.
 - The runner advertises no `fs` and no `terminal` capability, so the agent uses its own tools, and their permission requests come to the runner.
@@ -110,7 +110,16 @@ The spike showed that in `default` mode `agy` asks the client before **every** f
 
 **At start (AG-H3):** the runner reads Antigravity's effective settings and refuses to start if they contain anything that would act in runner sessions without asking: `permissions.allow` rules, MCP servers, hooks (`hooks.json`: they run commands), plugins (`plugins/`, `plugins.json`: they bundle MCP servers and hooks) and agent files other than its own (one could replace the restricted agent). It looks in `~/.gemini/antigravity-cli/settings.json`, in the global `~/.gemini/config/`, and in `.agents/`, `.agent/`, `_agents/`, `_agent/` and `.gemini/` of the project and of every folder above it up to the repository root (agy reads all of those). The message says which entry and why. All five folder names are protected paths for the agent's edits, so it can't create such files either.
 
-Consequence: in v1 the agent can read and edit ordinary project files and use the mesh tools, but has **no shell, web search or subagents**: it can't run tests, builds or git, and can't list or search the project (`agy` has no file-list tool; it uses the shell for that), only read files it knows the name of. It also can't change its own config. The owner should look at the diff before running anything the agent edited. Lifting the shell limit is a later milestone (A5): either a short allowlist of command prefixes in `config.json` or approving single requests from Discord, owner only, by replying to a "may I run …?" message. Both need their own security review.
+Consequence: the agent can read and edit ordinary project files and use the mesh tools, but has **no web search or subagents**, and no shell unless the owner lists commands. Without one it can't run tests, builds or git, and can't list or search the project (`agy` has no file-list tool; it uses the shell for that), only read files it knows the name of. It also can't change its own config. The owner should look at the diff before running anything the agent edited.
+
+**Shell commands (A5, v0.7): read-only git only.** `acp_commands` in `config.json` can allow some of these command lines: `git status`, `git diff`, `git diff --stat`, `git diff --staged`, `git log --oneline -20` (`READ_ONLY_COMMANDS` in [acp-policy.ts](../channel/src/acp-policy.ts)). Empty (the default) means no shell. The config is refused if it lists anything else.
+- **Why no tests or builds:** `npm test` or a build runs project code, which the agent can edit, with the owner's rights, outside the project too, including the bot's state folder. Allowing one would let the agent run whatever it writes into a test. The first A5 draft allowed any listed command; the owner chose to lock it to read-only git instead.
+- With entries, the runner's agent file also gets `run_command` and lists the commands, so the agent knows them.
+- A `run_command` request is allowed only if its whole `CommandLine`, without surrounding spaces, is one of the owner's entries and one of the read-only commands: nothing added, no second command after `;` or `&&`, case as written. It must also have exactly the arguments `agy` sent in the live check (`CommandLine`, `WaitMsBeforeAsync`, `toolSummary`), and `rawInput` must match. A working folder or environment of its own is refused. A command that runs without asking ends the session, as before.
+- **A fake repository:** git treats a folder with `HEAD`, `objects/` and `refs/` as a repository, and that folder's `config` can name a program, for example `core.fsmonitor`, which `git status` runs. If the project has no `.git` of its own, the agent could write such files into the project folder and so run a program through `git status`. Tried on 2026-12-22 with git 2.53: it ran. So the runner always starts `agy` with `safe.bareRepository=explicit` and `core.fsmonitor=false` (as `GIT_CONFIG_COUNT`/`KEY`/`VALUE` variables, which override every config file), plus `GIT_OPTIONAL_LOCKS=0`, `GIT_PAGER=cat` and `GIT_TERMINAL_PROMPT=0` (`SAFE_GIT_ENV`). With them, git refuses the fake repository; a test checks this. A real `.git` is protected, so the agent can't change its config or hooks. Commands always run in the project folder (no working folder of their own), and PowerShell doesn't run programs from the current folder by name.
+- The project must be the repository's top folder (`.git` in it), or the runner refuses to start: further down, git would show the agent files outside the project.
+- Command output reaches the agent and can end up in the channel (`git log` shows commit messages and author names). The runner refuses messages that look like a token, but that is no guarantee.
+- Not built: approving single commands from Discord.
 
 ### 3.6 Sessions and restarts
 
@@ -152,6 +161,7 @@ The runner, ACP client, tool bridge and proxy were run against the real `agy acp
 | Listing the project's files | no tool for it: the agent used `run_command` (`Get-ChildItem`), which asked and was blocked |
 | With `--agent agent-mesh` | tools: `read_file`, `write_file`, `edit_file`, `call_mcp_tool`, `list_resources`, `read_resource`, `manage_task`, plus the three mesh tools. A file edit asked and was allowed, `mesh_history` worked, a resumed session remembered the conversation |
 | `--agent` with a missing agent file | `agy` silently used its normal agent; the runner saw `/schedule` etc. in the command list and refused to start |
+| `run_command` in the agent file, a first draft with `["npm test", "npm.cmd test", "git status"]` (A5) | each command asked and was allowed; `npm test` failed on PowerShell's script policy, `npm.cmd test` worked. Asked to run the tests and fix the bug, the agent ran them, edited the code and ran them again until they passed. It declined `npm test -- --verbose` itself as not on the list. The command list `agy` announced stayed that of the restricted agent. Afterwards A5 was locked to read-only git (§3.5) |
 
 ## 4. Config
 
@@ -171,6 +181,7 @@ The runner, ACP client, tool bridge and proxy were run against the real `agy acp
 - `agent`: `"claude-code"` (default, today's behaviour) or `"antigravity"`. The MCP channel refuses to start for `antigravity` and the runner refuses for `claude-code`, so a project can't be wired the wrong way.
 - `acp_command`: absolute path to `agy.exe` (or `agy` on Linux/macOS). Setup resolves it once from PATH and writes the absolute path; the runner refuses a relative path or a `.cmd`/`.bat` shim and starts it without a shell, as `[acp_command, "acp"]`, with only the env it needs (§6.2; AG-H2).
 - `acp_writable`: optional list of protected paths (§3.5) the agent may write anyway.
+- `acp_commands`: optional list of read-only git commands the agent may run (§3.5). Empty: no shell.
 - `acp_model`: optional model ID from the list `agy` offers in `session/new` (for example a Gemini or a Claude model); empty keeps Antigravity's default.
 - **Single-user check:** for `antigravity` the runner refuses to start unless `allowed_humans` has exactly one entry, it is the bot application's owner (from `/oauth2/applications/@me`; team-owned applications are refused), and `allowed_agents` is empty (§6.1; AG-M3).
 - **Folder check (AG-H2):** the runner refuses if `acp_command`, the proxy, the install folder or the state folder lies inside the project, or the project inside one of them (for example the agent-mesh repo itself as the project, or `AGENT_MESH_HOME` below the project).
@@ -229,6 +240,19 @@ Mention abuse: Discord sends use `allowedMentions.parse: []`, and recipients are
 | AG-L2 | §6.3 still described HTTP; pipe squatting; key persistence | §3.4, §6.3 |
 | AG-L3 | Replay, mode after load, error strings in status lines | §3.3, §3.6 |
 
+### 6.6 Second security review (2026-12-22, v0.8)
+
+| Finding | Verified | Fix |
+|---|---|---|
+| **Critical:** Windows opens a file under other names (`GIT~1\config`, `AGENTS.md::$DATA`, `AGENTS.md.`), and the policy checked only the name as sent. Protected files could be written and `.env` read | Yes. `agy` passes short names on unchanged; it refuses streams itself | Names with `:`, trailing dots or spaces, device names and wildcards are refused. The protected and secrets checks use the real name the system reports (`realpathSync.native`) |
+| **High:** cmd runs a `git.vbs` or `claude.vbs` in the current folder instead of the real program | Yes | Every file type Windows runs by itself is protected, and `git.js` and the like in the project folder. `NoDefaultCurrentDirectoryInExePath=1` for `agy` and in Claude Code's start script |
+| Code outside the diff (`node_modules`, virtual environments), tool config that runs code (`.npmrc`, `.husky`, `.github`) | By reading | Protected |
+| More kinds of secrets files (`credentials.json`, `*.pfx`, `prod.env`, …) | By reading | Added. Secrets files can't be written either |
+| In a folder below the repository's top, git shows files outside the project | By reading | The runner refuses to start with `acp_commands` there |
+| A command list from a failed resume could pass for the new session's | Yes, by a test | Discarded before `session/new` |
+
+Open: other folders git ignores (for example `dist/`) can be written and don't show in `git diff`; `git status --ignored` lists them. The start check doesn't look at skills, rules or workflows in `.agents` that the owner put there.
+
 ## 7. Milestones
 
 | | Content | Done when |
@@ -238,7 +262,7 @@ Mention abuse: Discord sends use `allowedMentions.parse: []`, and recipients are
 | A2 | `acp-client.ts`, `acp-policy.ts` | Done (unit tests); live checks move to A3: Unit tests against a fake ACP agent: prompts, chunks, stop reasons, the §3.5 policy table (incl. junctions, unknown tools, shadowed server names), unasked tool calls, exit and restart. Live checks: edit tool names besides `write_file`, junctions, pipe key not stored |
 | A3 | `acp-runner.ts`: queue, auto-reply, tool bridge, sessions, heartbeats, single-user check | Done: unit tests, and a live run against `agy` without Discord (§3.8). The run with a Discord mention comes with A4's setup |
 | A4 | `init-project --agent antigravity`, SETUP.md, HANDOFF | Done: live run on Discord 2026-12-21 (answers as replies, a project edit, resume after a restart) |
-| A5 (later) | Shell commands: allowlist or owner approval from Discord | Own design and security review |
+| A5 | Read-only git commands (`acp_commands`) | Done (v0.7). Tests, builds and owner approval of single commands from Discord: not built |
 
 ## 8. Open questions
 

@@ -202,6 +202,7 @@ export class AcpAgent {
       }
     }
     if (!this.sessionId) {
+      this.commands = undefined; // a failed session/load may have sent a list; it says nothing about the new session
       const r = await this.conn.request("session/new", session);
       if (typeof r?.sessionId !== "string" || !r.sessionId) throw new AcpError("session/new returned no session ID.");
       this.sessionId = r.sessionId;

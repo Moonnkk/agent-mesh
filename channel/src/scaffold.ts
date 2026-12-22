@@ -141,7 +141,7 @@ export const startsOldServer = (content: string) => /server:matrix\b/.test(conte
 // One short command instead of the long flag: start-agent.cmd on Windows, start-agent.sh elsewhere.
 export function startScript(platform: string, claude: string): { name: string; content: string } {
   if (platform === "win32") {
-    const lines = ["@echo off", `rem Starts this project's agent with the agent-mesh channel. ${START_MARKER}.`, 'cd /d "%~dp0"', `call "${claude}" ${START_ARGS} %*`];
+    const lines = ["@echo off", `rem Starts this project's agent with the agent-mesh channel. ${START_MARKER}.`, "rem Look for claude on the PATH only, not in this folder, which the agent can write.", 'set "NoDefaultCurrentDirectoryInExePath=1"', 'cd /d "%~dp0"', `call "${claude}" ${START_ARGS} %*`];
     return { name: "start-agent.cmd", content: lines.join("\r\n") + "\r\n" };
   }
   const lines = ["#!/bin/sh", `# Starts this project's agent with the agent-mesh channel. ${START_MARKER}.`, `cd "$(dirname "$0")" && exec "${claude}" ${START_ARGS} "$@"`];

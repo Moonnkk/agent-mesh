@@ -177,7 +177,7 @@ async function main(): Promise<void> {
 
 // docs/antigravity.md §5: AGENTS.md rules, config keys, start script in the state folder, start checks.
 async function initAntigravity(projectDir: string, paths: { home: string; config: string }, config: Record<string, unknown> | undefined): Promise<void> {
-  const { checkAgySettings, checkFolders, checkRunnerConfig } = await import("./acp-checks.ts");
+  const { checkAgySettings, checkFolders, checkGitCommands, checkRunnerConfig } = await import("./acp-checks.ts");
   const { PROFILE_REL, profilePath, writeAgentProfile } = await import("./acp-profile.ts");
   const { parseConfig, writeJsonAtomic } = await import("./state.ts");
   const { acpStartScript, findAgy, mergeAgentsRules } = await import("./scaffold-acp.ts");
@@ -220,8 +220,9 @@ async function initAntigravity(projectDir: string, paths: { home: string; config
   writeJsonAtomic(paths.config, newConfig);
   console.log(`  updated ${paths.config}: "agent": "antigravity"${agy ? `, "acp_command": ${agy}` : ""}`);
   const createdProfile = !fs.existsSync(profilePath(project));
-  writeAgentProfile(project);
-  console.log(`  ${createdProfile ? "wrote" : "checked"} ${PROFILE_REL.join("/")} (the runner's agent: only the file tools)`);
+  writeAgentProfile(project, { commands: parsed.acpCommands });
+  const shell = parsed.acpCommands.length ? `the file tools and ${parsed.acpCommands.length} shell command(s) from acp_commands` : "only the file tools";
+  console.log(`  ${createdProfile ? "wrote" : "checked"} ${PROFILE_REL.join("/")} (the runner's agent: ${shell})`);
   fs.writeFileSync(startFile, start.content);
   if (process.platform !== "win32") fs.chmodSync(startFile, 0o755);
   console.log(`  wrote ${startFile}`);
@@ -240,6 +241,7 @@ async function initAntigravity(projectDir: string, paths: { home: string; config
   const problems = [
     ...checkRunnerConfig(parsed),
     ...checkFolders({ project, command: parsed.acpCommand, installDir: path.resolve(channelDir, ".."), stateDir: paths.home }),
+    ...checkGitCommands({ project, commands: parsed.acpCommands }),
     ...checkAgySettings({ geminiHome: path.join(os.homedir(), ".gemini"), project }),
   ];
   if (!agy) problems.unshift("Couldn't find agy.exe. Install the Antigravity CLI (winget install Google.AntigravityCLI), then run this again.");

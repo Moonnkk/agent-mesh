@@ -80,6 +80,19 @@ test("init-project --agent antigravity needs a Discord config; a Claude agent ca
   assert.match(machine(discord).run("--agent", "gemini").stderr, /--agent must be/);
 });
 
+test("init-project --agent antigravity: the agent file gets the shell only with acp_commands", () => {
+  const m = machine({ ...discord, acp_commands: ["git status"] });
+  const outsideRepo = m.run("--agent", "antigravity");
+  assert.match(outsideRepo.stdout + outsideRepo.stderr, /not the top folder of a git repository/);
+  fs.mkdirSync(path.join(m.project, ".git", "info"), { recursive: true });
+  const r = m.run("--agent", "antigravity");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /the file tools and 1 shell command\(s\) from acp_commands/);
+  const profile = fs.readFileSync(path.join(m.project, ".agents", "agents", "agent-mesh.md"), "utf8");
+  assert.match(profile, /^tools: \[read_file, edit_file, write_file, run_command\]$/m);
+  assert.match(profile, /^- `git status`$/m);
+});
+
 test("AGENTS.md block: appended, replaced between the markers", () => {
   assert.equal(mergeAgentsRules(undefined, "R1\n"), `${AGENTS_START}\nR1\n${AGENTS_END}\n`);
   const once = mergeAgentsRules("# Mine\n", "R1");

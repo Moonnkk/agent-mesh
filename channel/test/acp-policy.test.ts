@@ -142,3 +142,70 @@ test("every folder agy reads its config from is protected, not only .agents", ()
   }
   assert.ok(ok(write(path.join(project, "src", "agents", "x.md"))), "a plain agents/ folder is fine");
 });
+
+test("shell: only the exact command lines in acp_commands, as agy sends them", () => {
+  const run = (line: unknown, extra: Record<string, unknown> = {}, raw: Record<string, unknown> | undefined = undefined) => {
+    const args = { CommandLine: line, WaitMsBeforeAsync: 10000, toolSummary: "Run tests", ...extra };
+    return { toolCallId: "c9", name: "run_command", kind: "execute", title: String(line), args, rawInput: raw ?? args };
+  };
+  // npm.cmd test can't come from parseConfig; listed here anyway, the policy still refuses it (READ_ONLY_COMMANDS).
+  const shellCtx: PolicyContext = { ...ctx, commands: ["npm.cmd test", "git status"] };
+  const allow = (tc: unknown) => decide(tc as any, SID, shellCtx);
+  assert.equal(decide(run("git status") as any, SID, ctx).allow, false, "no acp_commands: no shell");
+  assert.equal(decide(run("git status") as any, SID, ctx).label, "a shell command");
+  assert.ok(allow(run("git status")).allow);
+  assert.ok(allow(run(" git status ")).allow, "surrounding spaces are fine");
+  assert.equal(allow(run("git diff")).allow, false, "read-only, but not in this acp_commands");
+  for (const line of ["npm.cmd test", "npm.cmd test -- --verbose", "git status; Remove-Item x", "git status && whoami", "git  status", "GIT STATUS", "git status\nwhoami", "", 42]) {
+    assert.equal(allow(run(line)).allow, false, JSON.stringify(line));
+  }
+  assert.equal(allow(run("git status", { Cwd: outside })).allow, false, "an argument agy didn't send in the live check");
+  assert.equal(allow(run("git status", {}, { CommandLine: "whoami", WaitMsBeforeAsync: 1, toolSummary: "" })).allow, false, "rawInput differs");
+  assert.equal(allow(run("git status", {}, { CommandLine: "git status", Env: { X: "1" } })).allow, false, "odd key in rawInput");
+  assert.equal(unaskedIsFine(run("git status") as any, shellCtx), false, "a command that ran without asking ends the session");
+});
+
+test("other Windows names of a protected or secrets file are refused", () => {
+  const w: PolicyContext = { ...ctx, platform: "win32", projectRoot: "C:\\p", fsx: { realpathSync: (p) => p, lstatSync: () => ({ isSymbolicLink: () => false }), existsSync: (p) => p === "C:\\p" } };
+  const allowed = (tc: unknown) => decide(tc as any, SID, w).allow;
+  assert.ok(allowed(write("C:\\p\\src\\a.ts")));
+  assert.ok(allowed(write("C:\\p\\src\\..\\b.ts")), "dots in between are normal");
+  for (const rel of [
+    "AGENTS.md::$DATA", "AGENTS.md.", "AGENTS.md ", ".git.\\config", ".git \\config", ".git::$INDEX_ALLOCATION\\config", "GIT~1\\config",
+    "PACKAG~1.JSO", "notes.txt:hidden", "NUL", "con.txt", "src\\COM1", "a?.ts", "a\u0001.ts",
+  ]) {
+    assert.equal(allowed(write("C:\\p\\" + rel)), false, "write " + JSON.stringify(rel));
+    assert.equal(allowed(read("C:\\p\\" + rel)), false, "read " + JSON.stringify(rel));
+  }
+  assert.equal(allowed(read("C:\\p\\.env::$DATA")), false);
+  assert.equal(unaskedIsFine(read("C:\\p\\.env::$DATA") as any, w), false);
+});
+
+test("8.3 short names of existing files are judged by their real name", (t) => {
+  if (process.platform !== "win32") return t.skip("Windows only");
+  const p = fs.realpathSync.native(tempDir("acp-short-"));
+  fs.mkdirSync(path.join(p, ".git"));
+  fs.writeFileSync(path.join(p, ".env"), "X=1");
+  fs.writeFileSync(path.join(p, "long-file-name.ts"), "");
+  if (!fs.existsSync(path.join(p, "GIT~1"))) return t.skip("this drive has no short names");
+  const c = { ...ctx, projectRoot: p };
+  assert.equal(decide(write(path.join(p, "GIT~1", "config")) as any, SID, c).label, "a protected project file");
+  assert.equal(decide(read(path.join(p, "ENV~1")) as any, SID, c).label, "a secrets file");
+  assert.ok(decide(read(path.join(p, "LONG-F~1.TS")) as any, SID, c).allow, "an ordinary file by its short name");
+});
+
+test("files that run by themselves, hidden from the diff, or read by other tools are protected", () => {
+  for (const rel of [
+    "git.vbs", "src/x.exe", "x.lnk", "git.js", "npm.js", "node_modules/a/cli.js", ".venv/Lib/x.py", "x.pth", ".husky/pre-commit", ".github/workflows/ci.yml",
+    ".pnpmfile.cjs", ".yarnrc.yml", ".gitconfig", "CLAUDE.local.md", ".cursor/rules/a.md",
+  ]) assert.ok(!ok(write(path.join(project, rel))), rel);
+  for (const rel of ["src/git.js", "index.js", "src/environment.ts", "docs/keys.md", "Makefile"]) assert.ok(ok(write(path.join(project, rel))), rel);
+});
+
+test("secrets files: neither read nor written", () => {
+  for (const f of [".env", ".env.local", "prod.env", "credentials.json", "secrets.yaml", "service-account-x.json", "cert.pfx", ".netrc", "prod.tfvars", ".npmrc"]) {
+    assert.ok(!ok(read(path.join(project, f))), "read " + f);
+    assert.ok(!ok(write(path.join(project, f))), "write " + f);
+  }
+  for (const f of ["src/secrets.ts", "credentials.test.ts", "env.ts"]) assert.ok(ok(read(path.join(project, f))), f);
+});
