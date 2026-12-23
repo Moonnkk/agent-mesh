@@ -279,3 +279,34 @@ test("stale agent TEMP folders: removed when their runner is gone, kept while it
   assert.deepEqual(removed, ["agent-mesh-acp-111-aaaaaa"]);
   assert.deepEqual(fs.readdirSync(dir).sort(), ["agent-mesh-acp-222-bbbbbb", `agent-mesh-acp-${process.pid}-cccccc`, "agent-mesh-acp-dddddd", "other-111-x"].sort());
 });
+
+test("a refused access stops the runner for good, wherever it shows", async () => {
+  const text = "403 PERMISSION_DENIED: This service has been disabled in this account";
+  const events: string[] = [];
+  const over = { onRefused: (_w: string, certain: boolean) => void events.push(certain ? "refused" : "maybe"), onGiveUp: () => void events.push("gave up") };
+  const atStart = setup({ agents: [], startErrors: [new Error(text)], over });
+  await atStart.runner.start();
+  await tick();
+  assert.deepEqual([events.splice(0), atStart.sleeps], [["refused", "gave up"], []]);
+
+  for (const t of [turn({ stopReason: "error", error: text }), turn({ stopReason: "end_turn", text })]) {
+    const s = setup({ agents: [new FakeAgent("s1", [t])], over });
+    await s.runner.start();
+    await s.runner.deliver(payload("hi", "e1"));
+    await tick();
+    assert.deepEqual([events.splice(0), s.resumeIds.length], [["refused", "gave up"], 1]);
+  }
+
+  const chat = setup({ agents: [new FakeAgent("s1", [turn({ text: "Their terms of service say a 403 means no access." })])], over });
+  await chat.runner.start();
+  await chat.runner.deliver(payload("what do the terms say?", "e1"));
+  await tick();
+  assert.deepEqual([events.splice(0), chat.sent.length], [[], 1], "an ordinary answer about it");
+
+  const a = Object.assign(new FakeAgent("s1", []), { output: () => text });
+  const s = setup({ agents: [a, new FakeAgent("s2", [])], over });
+  await s.runner.start();
+  a.hooks.onExit();
+  await tick();
+  assert.deepEqual([events.splice(0), s.resumeIds.length], [["refused", "gave up"], 1]);
+});

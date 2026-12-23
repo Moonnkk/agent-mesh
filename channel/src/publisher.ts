@@ -34,8 +34,8 @@ export function startPublisher(o: {
   async function tick(): Promise<void> {
     if (sending) return;
     const hb = o.build();
-    const since = Date.now() - lastSent;
-    if (since < o.intervalMs && (since < (o.minGapMs ?? MIN_GAP_MS) || !changedEnough(last, hb))) return;
+    const since = Date.now() - lastSent; // negative: the clock was set back, so nothing is known about the gap
+    if (since >= 0 && since < o.intervalMs && (since < (o.minGapMs ?? MIN_GAP_MS) || !changedEnough(last, hb))) return;
     await send(hb);
   }
 

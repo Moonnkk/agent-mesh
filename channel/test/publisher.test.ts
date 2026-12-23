@@ -45,3 +45,17 @@ test("publisher: without a change only the interval counts", async (t) => {
   p.stop();
   assert.equal(n, 3); // start, 5 min, 10 min
 });
+
+test("publisher: a clock set back doesn't silence it", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let now = 1_800_000_000_000;
+  t.mock.method(Date, "now", () => now);
+  let n = 0;
+  const p = startPublisher({ build: () => buildHeartbeat({ me: "@a:x", account: "m", role: "w", isLead: false, version: "1" }), publish: async () => void n++, intervalMs: 300_000 });
+  await new Promise((r) => setImmediate(r));
+  now -= 3600_000;
+  t.mock.timers.tick(15_000);
+  await new Promise((r) => setImmediate(r));
+  p.stop();
+  assert.equal(n, 2);
+});

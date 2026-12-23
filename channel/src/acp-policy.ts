@@ -73,13 +73,15 @@ const LABELS = {
 // that runs later but that git usually ignores, so the owner wouldn't see it in the diff (node_modules, venvs).
 const PROTECTED_DIRS = new Set([
   ".git", ".gemini", ".agents", ".agent", "_agents", "_agent", ".claude", ".vscode", ".idea", ".cursor", ".windsurf",
-  ".github", ".husky", ".githooks", "node_modules", ".yarn", ".venv", "venv", "site-packages",
+  ".github", ".husky", ".githooks", ".lefthook", ".devcontainer", ".codex", ".clinerules", ".roo", "node_modules", ".yarn", ".venv", "venv", "site-packages",
 ]);
 const PROTECTED_FILES = new Set([
-  ".mcp.json", "agents.md", "agent.md", "gemini.md", "claude.md", "claude.local.md", ".cursorrules", ".windsurfrules", "package.json",
+  ".mcp.json", "agents.md", "agents.override.md", "agent.md", "gemini.md", "claude.md", "claude.local.md", ".cursorrules", ".windsurfrules", "package.json",
   ".gitconfig", ".gitmodules", ".gitattributes", ".lfsconfig",
   "gdlintrc", ".gdlintrc", "gdformatrc", ".gdformatrc", // gdtoolkit loads them with a YAML loader that can run code
   ".npmrc", ".yarnrc", ".yarnrc.yml", ".pnpmfile.cjs",
+  "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", // say what gets downloaded
+  ".pre-commit-config.yaml", ".pre-commit-config.yml", "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml", "lefthook-local.yml", ".envrc", // name commands to run
 ]);
 // Files Windows or Python runs by themselves. cmd looks in the current folder first, so a git.vbs in the project
 // would run when the owner types "git" there.
@@ -143,7 +145,13 @@ export function locate(target: string, ctx: PolicyContext): Located {
   let depth = 0;
   for (const part of parts) {
     cur = pathMod.join(cur, part);
-    if (!fsx.existsSync(cur)) break;
+    if (!fsx.existsSync(cur)) {
+      // Also false for a link whose target is gone.
+      try {
+        if (fsx.lstatSync(cur).isSymbolicLink()) return { outside: true };
+      } catch {}
+      break;
+    }
     try {
       if (fsx.lstatSync(cur).isSymbolicLink()) return { outside: true };
     } catch {

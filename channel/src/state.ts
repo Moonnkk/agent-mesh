@@ -219,16 +219,52 @@ export function loadConfig(): Config {
 // Takes one lock file, or throws if a live process holds it.
 function takeLock(file: string): void {
   try {
-    fs.writeFileSync(file, String(process.pid), { flag: "wx" });
+    return fs.writeFileSync(file, String(process.pid), { flag: "wx" });
+  } catch {}
+  // Someone has it, or had it. Only one process at a time may decide that and replace a stale lock: otherwise two that
+  // start together both find it stale, and the second one takes away the lock the first one just got.
+  const guard = `${file}.takeover`;
+  const busy = () => new Error(`Another process is just starting with ${path.dirname(file)}. Try again in a few seconds.`);
+  if (ageMs(guard) > 10_000) fs.rmSync(guard, { force: true }); // left by a crash
+  try {
+    fs.writeFileSync(guard, "", { flag: "wx" });
   } catch {
-    const pid = Number(fs.readFileSync(file, "utf8"));
-    let alive = false;
+    throw busy();
+  }
+  try {
+    let text: string | undefined;
     try {
-      process.kill(pid, 0);
-      alive = true;
-    } catch {}
-    if (alive) throw new Error(`The bot state in ${path.dirname(file)} is in use by process ${pid}. Stop it first.`);
-    fs.writeFileSync(file, String(process.pid));
+      text = fs.readFileSync(file, "utf8").trim();
+    } catch {} // released in the meantime
+    if (text === "" && ageMs(file) < 10_000) throw busy(); // created, its number not written yet
+    const pid = Number(text);
+    if (text && isAlive(pid)) throw new Error(`The bot state in ${path.dirname(file)} is in use by process ${pid}. Stop it first.`);
+    fs.rmSync(file, { force: true });
+    try {
+      fs.writeFileSync(file, String(process.pid), { flag: "wx" });
+    } catch {
+      throw busy();
+    }
+  } finally {
+    fs.rmSync(guard, { force: true });
+  }
+}
+
+const ageMs = (file: string): number => {
+  try {
+    return Date.now() - fs.statSync(file).mtimeMs;
+  } catch {
+    return 0;
+  }
+};
+
+function isAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid < 1) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e: any) {
+    return e?.code === "EPERM"; // it runs, but as another user
   }
 }
 
