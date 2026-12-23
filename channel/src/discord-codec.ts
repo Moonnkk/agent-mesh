@@ -4,7 +4,7 @@ import type { AgentMeta, Inbound } from "./filter.ts";
 import { historyText } from "./format.ts";
 import { MAX_PAYLOAD, MESSAGE_TYPES } from "./outgoing.ts";
 import type { SendRequest } from "./outgoing.ts";
-import type { Heartbeat } from "./status.ts";
+import { usageText, type Heartbeat } from "./status.ts";
 
 // ---- Discord constants --------------------------------------------------------------------------
 export const ChannelType = { GuildText: 0, AnnouncementThread: 10, PublicThread: 11, PrivateThread: 12 } as const;
@@ -114,11 +114,12 @@ export function parseMetaEmbed(embeds: readonly RawEmbed[]): ParsedMeta | null {
 // ---- Heartbeat embed (§5.5) ---------------------------------------------------------------------
 export type HeartbeatMessage = { content: string; embeds: [MetaEmbed]; allowedMentions: { parse: [] } };
 
-const pct = (w: { used_percentage: number } | undefined) => (w ? `${Math.round(w.used_percentage)}%` : "?");
+// Discord shows this as "3 minutes ago" and keeps it current in the reader's client.
+const relativeTime = (ms: number) => `<t:${Math.floor(ms / 1000)}:R>`;
 
 export function renderHeartbeatDiscord(hb: Heartbeat): HeartbeatMessage {
   return {
-    content: `<@${hb.agent}> (${hb.role}${hb.is_lead ? ", lead" : ""}, account ${hb.account || "?"}): ${hb.state} · 5h ${pct(hb.usage.five_hour)} · 7d ${pct(hb.usage.seven_day)}`,
+    content: `<@${hb.agent}> (${hb.role}${hb.is_lead ? ", lead" : ""}, account ${hb.account || "?"}): ${hb.state} · ${usageText(hb, relativeTime)}`,
     embeds: [{ footer: { text: `${META_PREFIX}${SEP}${HEARTBEAT_TYPE}` }, description: jsonBlock(hb) }],
     allowedMentions: { parse: [] },
   };

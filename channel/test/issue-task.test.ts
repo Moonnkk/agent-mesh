@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  buildPrompt, checkChanges, checkIssue, classifyFailure, defaultBranch, fileList, findProgram, LABEL, parseArgs, parseRaw, parseTasksConfig, quoteForGitHub,
+  buildPrompt, checkChanges, checkIssue, classifyFailure, defaultBranch, fileList, findProgram, LABEL, parseArgs, parseRaw, parseTasksConfig, progressLine, quoteForGitHub,
   readRuns, repoFromUrl, runsInLastDay, runTask, validBranch, withoutLocalPaths, type Deps, type Issue, type RunResult, type TaskAgent, type TaskOptions,
 } from "../src/issue-task.ts";
 import type { TurnResult } from "../src/acp-client.ts";
@@ -312,6 +312,7 @@ test("--fresh also clears a folder git no longer knows", async () => {
 });
 
 test("small parts", () => {
+  assert.equal(progressLine({ elapsedMs: 150_400, quietMs: 4_000, timeoutMin: 30 }), "Antigravity is working: 2 min 30 s so far, last heard from 4 s ago (stops after 30 min).");
   assert.equal(withoutLocalPaths("[x](file:///C:/Us%20er/p/a%20b.gd) C:\\Us er\\p\\c.gd file:///c:/us er/p/d (C:/other)", "C:\\Us er\\p"), "`a b.gd` c.gd d (C:/other)");
   for (const u of ["https://github.com/a/b.git", "https://github.com/a/b", "git@github.com:a/b.git", "ssh://git@github.com/a/b.git", "https://u:t@github.com/a/b/"]) assert.equal(repoFromUrl(u), "a/b", u);
   for (const u of ["https://github.com.evil.com/a/b", "https://evil.com/github.com/a/b", "https://gitlab.com/a/b", ""]) assert.equal(repoFromUrl(u), undefined, u);

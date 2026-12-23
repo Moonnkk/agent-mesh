@@ -82,7 +82,8 @@ const hb = (agent: string): Heartbeat =>
 test("heartbeat content is a readable notice with agent metadata, and parses back", () => {
   const c = heartbeatContent(hb("@claude-a:x"));
   assert.equal(c.msgtype, "m.notice");
-  assert.equal(c.body, "claude-a (worker, account monk): idle · 5h 23% · 7d 41%");
+  assert.equal(c.body, "claude-a (worker, account monk): idle · 5h 23% · 7d 41% · usage as of 00:00 UTC");
+  assert.match(String(heartbeatContent({ ...hb("@claude-a:x"), usage_ts: 1e300 }).body), /usage as of \?$/);
   assert.equal((c["io.github.moonnkk.agent_mesh"] as Heartbeat).type, "status.heartbeat");
   assert.deepEqual(parseHeartbeat({ type: "m.room.message", sender: "@claude-a:x", content: c }), hb("@claude-a:x"));
   assert.equal(parseHeartbeat({ type: "m.room.message", content: { body: "x", "io.github.moonnkk.agent_mesh": { type: "task.assign" } } }), null);

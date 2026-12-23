@@ -3,7 +3,7 @@
 import type { AgentMeta, Inbound } from "./filter.ts";
 import { historyText } from "./format.ts";
 import { encodePayload, type SendRequest } from "./outgoing.ts";
-import type { Heartbeat, UsageWindow } from "./status.ts";
+import { usageText, type Heartbeat } from "./status.ts";
 import { isMessageId } from "./transport.ts";
 
 export const MATRIX_MAX_TEXT = 16_000;
@@ -83,13 +83,14 @@ export function buildContent(req: SendRequest): Record<string, unknown> {
   return content;
 }
 
-const pct = (w: UsageWindow | undefined) => (w ? `${Math.round(w.used_percentage)}%` : "?");
+// A time out of range (a broken usage file) must not stop the heartbeat: toISOString would throw.
+const utcTime = (ms: number) => (Math.abs(ms) <= 8.64e15 ? `${new Date(ms).toISOString().slice(11, 16)} UTC` : "?");
 
 // m.notice so it reads as a status line in Element; agents use io.github.moonnkk.agent_mesh.
 export function heartbeatContent(hb: Heartbeat): Record<string, unknown> {
   return {
     msgtype: "m.notice",
-    body: `${localpart(hb.agent)} (${hb.role}${hb.is_lead ? ", lead" : ""}, account ${hb.account || "?"}): ${hb.state} · 5h ${pct(hb.usage.five_hour)} · 7d ${pct(hb.usage.seven_day)}`,
+    body: `${localpart(hb.agent)} (${hb.role}${hb.is_lead ? ", lead" : ""}, account ${hb.account || "?"}): ${hb.state} · ${usageText(hb, utcTime)}`,
     "m.mentions": {},
     [AGENT_KEY]: hb,
   };

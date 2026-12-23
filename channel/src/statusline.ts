@@ -8,7 +8,8 @@
 const homeIndex = process.argv.indexOf("--home");
 if (homeIndex > 0 && process.argv[homeIndex + 1]) process.env.AGENT_MESH_HOME = process.argv[homeIndex + 1];
 
-const { paths, writeJsonAtomic } = await import("./state.ts");
+const { paths, readJsonOrUndefined, writeJsonAtomic } = await import("./state.ts");
+const { keepResetWindow } = await import("./status.ts");
 
 function readStdin(): Promise<string> {
   return new Promise((resolve) => {
@@ -38,7 +39,15 @@ const model = input.model?.display_name;
 // Only overwrite when Claude Code actually sent limits; otherwise keep the last known values (with their old ts).
 if (fiveHour || sevenDay) {
   try {
-    writeJsonAtomic(paths.usage, { five_hour: fiveHour, seven_day: sevenDay, context_used_pct: context, model, ts: Date.now() });
+    const now = Date.now();
+    const saved = readJsonOrUndefined<Record<string, unknown>>(paths.usage);
+    writeJsonAtomic(paths.usage, {
+      five_hour: keepResetWindow(fiveHour, saved?.five_hour, now),
+      seven_day: keepResetWindow(sevenDay, saved?.seven_day, now),
+      context_used_pct: context,
+      model,
+      ts: now,
+    });
   } catch {}
 }
 

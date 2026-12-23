@@ -273,6 +273,7 @@ test("heartbeat round trip through render and parse", () => {
   assert.equal(r.embeds[0].footer.text, "agent-mesh/1 · status.heartbeat");
   assert.match(r.content, /backend/);
   assert.match(r.content, /5h 42%/);
+  assert.match(r.content, /usage as of <t:\d+:R>$/);
   const parsed = parseDiscordMessage(
     msg({ channelId: STATUS, author: { id: PEER, bot: true, system: false, username: "p" }, content: r.content, embeds: [{ type: "rich", ...r.embeds[0] }], createdTimestamp: 777 }),
     ctx,

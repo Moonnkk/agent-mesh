@@ -132,6 +132,7 @@ export class AcpAgent {
   sessionId = "";
   resumed = false;
   agentVersion = "";
+  lastHeard = Date.now(); // when the agent last sent anything, to tell a long turn from a hang
   private conn!: ReturnType<typeof connect>;
   private child!: ChildProcess;
   private replaying = false;
@@ -170,8 +171,14 @@ export class AcpAgent {
     });
     this.child.once("exit", () => this.conn?.close());
     this.conn = connect(this.child.stdout!, this.child.stdin!, {
-      onNotification: (m, p) => this.onNotification(m, p),
-      onRequest: (m, p) => this.onRequest(m, p),
+      onNotification: (m, p) => {
+        this.lastHeard = Date.now();
+        this.onNotification(m, p);
+      },
+      onRequest: (m, p) => {
+        this.lastHeard = Date.now();
+        return this.onRequest(m, p);
+      },
       onClose: () => {
         if (!this.ended) o.onExit();
         this.ended = true;
