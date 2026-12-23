@@ -191,7 +191,7 @@ export function withoutLocalPaths(text: string, project: string, home = os.homed
   return text
     .replace(new RegExp(`\\[([^\\]\\n]+)\\]\\(${root}[\\\\/]+([^)\\n]*)\\)`, "gi"), (_m, _name, rel) => `\`${rel.replaceAll("%20", " ").replace(/\\+/g, "/")}\``)
     .replace(new RegExp(`${root}[\\\\/]*`, "gi"), "")
-    .replace(new RegExp(pathPattern(path.dirname(project)), "gi"), "(worktrees)")
+    .replace(new RegExp(pathPattern(project.replace(/[\\/]+[^\\/]+[\\/]*$/, "")), "gi"), "(worktrees)")
     .replace(new RegExp(pathPattern(home), "gi"), "~");
 }
 
