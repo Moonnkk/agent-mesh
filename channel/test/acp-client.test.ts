@@ -48,7 +48,9 @@ test("starts a session in default mode, with the given env only, and collects th
   try {
     assert.equal(agent.agentVersion, "9.9.9");
     assert.ok(agent.sessionId.startsWith("sess-"));
+    agent.lastHeard = 0;
     const r = await agent.prompt(script([{ say: "hello " }, { say: "world" }, { usage: [10, 100] }]));
+    assert.ok(Date.now() - agent.lastHeard < 60_000, "anything the agent sends counts as a sign of life");
     assert.deepEqual([r.stopReason, r.text, r.usage], ["end_turn", "hello world", { used: 10, size: 100 }]);
     const log = received();
     const start = log.find((e) => e.start)!.start;

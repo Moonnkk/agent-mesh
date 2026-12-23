@@ -284,7 +284,7 @@ lead agent ── npm run issue-task --issue 12 ──▶ issue-task.ts
                                                  └─ git commit + push, gh pr create ("Closes #12")
 ```
 
-**Who does what.** Antigravity reads and writes files in the worktree and nothing else: no shell, no web, no GitHub. It can't run tests, so CI is the first run. The command does the rest and never merges. A second run with `--note-file` puts corrections on the same branch.
+**Who does what.** Antigravity reads and writes files in the worktree and nothing else: no shell, no web, no GitHub. It can't run tests, so CI is the first run. The command does the rest and never merges. A second run with `--note-file` puts corrections on the same branch. Every 30 s the command says on stderr how long the agent has been working and when it last sent anything, so a hang shows.
 
 **What starts a run.** Only an open issue with the label `agent:antigravity`, written by an account in `authors`, in a repository the owner set up. GitHub names the author of an issue, not who edited it: anyone with write access to the repository can change the text. Don't set it up for repositories where you don't trust those people.
 
@@ -297,5 +297,9 @@ lead agent ── npm run issue-task --issue 12 ──▶ issue-task.ts
 **Checks before the commit**, on top of the policy per call: only added or edited ordinary files (no deletions, links or new executables); no protected or secrets files; nothing that looks like a token; no local paths. Any violation of §3.5 discards the run. In the pull request the agent's words are quoted, and can't mention people or close other issues.
 
 **Tools** (`tools` in the config: formatter, linter) get the changed files as arguments and run in the owner's checkout, because they look for their settings in the current folder and those can run code (`gdlintrc` is loaded with an unsafe YAML loader). They must not run project code: a test runner doesn't belong there. If one complains, the agent gets its output, twice at most; after that the pull request is a draft.
+
+**Not automated on purpose:** files only the project's own program can generate, such as Godot's `.uid` files. That would run project code the agent just wrote, before anyone reviewed it. The lead adds them after the review.
+
+**First real tickets** (2026-12-22): three in a private project, all merged. The first took 3.5 minutes and its review found nothing.
 
 **Live check** (2026-12-22, `agy` 1.6.1, a local repository and a stand-in for `gh`): a small GDScript class with tests took 86 s, a correction 39 s, both clean in `gdformat` and `gdlint`. It found two bugs, both fixed: the worktree was deleted while `agy` still locked it, and `agy` links files with their full local path.

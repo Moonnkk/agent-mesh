@@ -554,6 +554,12 @@ async function runLocked(o: TaskOptions, d: Deps, config: TasksConfig, repo: str
   }
 }
 
+// While the agent works. The second time tells a long turn from a hang.
+export function progressLine(o: { elapsedMs: number; quietMs: number; timeoutMin: number }): string {
+  const t = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min ${Math.floor((ms % 60_000) / 1000)} s`);
+  return `Antigravity is working: ${t(o.elapsedMs)} so far, last heard from ${t(o.quietMs)} ago (stops after ${o.timeoutMin} min).`;
+}
+
 // ---- Production wiring --------------------------------------------------------------------------
 
 export async function startAgy({ config, project }: { config: TasksConfig; project: string }): Promise<TaskAgent> {
@@ -581,7 +587,15 @@ export async function startAgy({ config, project }: { config: TasksConfig; proje
     });
     return {
       version: agent.agentVersion,
-      prompt: (text) => agent.prompt(text, config.timeout_min * 60_000),
+      prompt: async (text) => {
+        const began = Date.now();
+        const timer = setInterval(() => log(progressLine({ elapsedMs: Date.now() - began, quietMs: Date.now() - agent.lastHeard, timeoutMin: config.timeout_min })), 30_000);
+        try {
+          return await agent.prompt(text, config.timeout_min * 60_000);
+        } finally {
+          clearInterval(timer);
+        }
+      },
       violation: () => violation,
       stderr: () => stderr,
       stop: async () => {
