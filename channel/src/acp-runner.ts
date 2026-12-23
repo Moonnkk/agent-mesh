@@ -10,7 +10,7 @@ import { startBridge, newPipePath, type ToolCallResult } from "./acp-bridge.ts";
 import { agentEnv, checkAgySettings, checkFolders, checkGitCommands, checkRunnerConfig, everyoneCanView, onlyTrustedHistory, ownerFromApplication } from "./acp-checks.ts";
 import { AcpAgent, type TurnResult } from "./acp-client.ts";
 import { newAgentTemp, removeStaleTemps } from "./acp-temp.ts";
-import { classifyFailure, findRefusal, pausedFile, readPause, writePause } from "./acp-refusal.ts";
+import { classifyFailure, findRefusal, isCertain, pausedFile, readPause, writePause } from "./acp-refusal.ts";
 import { AGENT_NAME, profilePath, writeAgentProfile } from "./acp-profile.ts";
 import type { Decision } from "./acp-policy.ts";
 import { DEFAULT_MAX_TEXT } from "./discord-codec.ts";
@@ -48,7 +48,7 @@ export type RunnerOptions = {
   sleep?: (ms: number) => Promise<void>;
   isAuthError?: (e: unknown) => boolean;
   onGiveUp?: (reason: string) => void;
-  onRefused?: (what: string) => void; // Google refused access; called before onGiveUp
+  onRefused?: (what: string, certain: boolean) => void; // Google refused access; called before onGiveUp
 };
 
 type Waiting = { payload: ChannelPayload; delivered: () => void };
@@ -175,7 +175,7 @@ export class AcpRunner {
         });
       } catch (e: any) {
         const text = `${e?.message ?? e} ${e?.data === undefined ? "" : JSON.stringify(e.data)}`;
-        if (classifyFailure(text) === "access") return this.refused(text);
+        if (classifyFailure(text) === "access") return this.refused(text, true);
         if (e?.fatal === true) {
           this.stopped = true;
           log(`Couldn't start the agent: ${e.message}`);
@@ -205,20 +205,20 @@ export class AcpRunner {
   }
 
   // Never again before the owner looked at it: no restart, and issue-task stops as well.
-  private refused(text: string): void {
+  private refused(text: string, inError: boolean): void {
     if (this.stopped) return;
     const a = this.agent;
     this.stopped = true;
     this.agent = undefined;
     const what = findRefusal(text, "error") ?? text.slice(0, 500);
     log(`Google refused access: ${what}`);
-    this.o.onRefused?.(what);
+    this.o.onRefused?.(what, isCertain(what, inError));
     void Promise.resolve(a?.stop()).catch(() => {}).then(() => this.o.onGiveUp?.("Google refused access to Antigravity. Open `agy` yourself and read what it says before you start anything again."));
   }
 
   private onExit(agent: AgentLike | undefined): void {
     if (!agent || agent !== this.agent || this.stopped) return;
-    if (classifyFailure(agent.output?.() ?? "") === "access") return this.refused(agent.output!());
+    if (classifyFailure(agent.output?.() ?? "") === "access") return this.refused(agent.output!(), true);
     this.agent = undefined;
     log("The agent exited; restarting it.");
     void this.notice("the agent stopped; restarting it.");
@@ -254,7 +254,10 @@ export class AcpRunner {
       result = { stopReason: "error", text: "", blocked: [], meshTools: [], error: String(e?.message ?? e) };
     }
     const failed = `${result.error ?? ""} ${agent.output?.() ?? ""}`;
-    const refusal = result.stopReason === "error" && classifyFailure(failed) === "access" ? failed : findRefusal(result.text, result.stopReason === "end_turn" ? "chat" : "answer");
+    const inError = result.stopReason === "error" && classifyFailure(failed) === "access";
+    // In a chat someone may simply ask about such things, so an ordinary answer has to be the known message.
+    const inText = findRefusal(result.text, "answer");
+    const refusal = inError ? failed : inText && (result.stopReason !== "end_turn" || isCertain(inText, false)) ? inText : undefined;
     if (result.usage?.used !== undefined && result.usage?.size) this.contextUsedPct = Math.round((result.usage.used / result.usage.size) * 100);
     try {
       await this.answer(result, replyTo);
@@ -263,7 +266,7 @@ export class AcpRunner {
     }
     if (refusal) {
       this.busy = false;
-      return this.refused(refusal);
+      return this.refused(refusal, inError);
     }
     if (result.stopReason === "end_turn") {
       this.restarts = 0;
@@ -361,7 +364,7 @@ async function discordChecks(config: Config, creds: DiscordCreds): Promise<void>
 async function main(): Promise<void> {
   const { project, newSession } = parseArgs(process.argv.slice(2));
   const paused = readPause(pausedFile());
-  if (paused) throw new ConfigError(`Paused: ${paused}\nOpen \`agy\` yourself and read what it says. Only the owner may end the pause, by deleting ${pausedFile()}.`);
+  if (paused) throw new ConfigError(`Paused: ${paused.text}\nOpen \`agy\` yourself and read what it says. ${paused.until ? "The pause ends by itself; the owner can end it earlier" : "Only the owner may end the pause,"} by deleting ${pausedFile()}.`);
   let config: Config;
   let creds: DiscordCreds;
   try {
@@ -411,7 +414,7 @@ async function main(): Promise<void> {
     maxQueued: Math.max(1, config.maxBacklog),
     sessionFile: paths.acpSession,
     newSession,
-    onRefused: (what) => writePause(pausedFile(), `Google refused access to Antigravity: ${what}`),
+    onRefused: (what, certain) => void writePause(pausedFile(), `Google ${certain ? "refused" : "may have refused"} access to Antigravity: ${what}`, { certain }),
     onGiveUp: (reason) => {
       log(reason);
       void shutdown(1);

@@ -24,8 +24,7 @@ const IN_ERROR = [
   /\bforbidden\b|tos.?violation|policy violation|violat\w+ (of )?[^.\n]{0,40}(terms|polic)/i,
   /\b(account|access|user|project)\b[^.\n]{0,40}(banned|restricted|blocked|suspended|disabled|revoked|terminated)/i,
 ];
-// In a chat someone may simply ask about terms of service.
-const PATTERNS = { chat: [IN_SUMMARY[0], IN_SUMMARY[2]], summary: IN_SUMMARY, answer: IN_ANSWER, error: IN_ERROR };
+const PATTERNS = { summary: IN_SUMMARY, answer: IN_ANSWER, error: IN_ERROR };
 
 // The refusal with some text around it, or undefined. `where` says how much the text can be trusted to be an error.
 export function findRefusal(text: string, where: keyof typeof PATTERNS): string | undefined {
@@ -46,8 +45,33 @@ export function classifyFailure(text: string): "access" | "signed_out" | "quota"
   return TIMEOUT.test(text) ? "timeout" : "other";
 }
 
-export function writePause(file: string, reason: string, now = Date.now()): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${new Date(now).toISOString()} ${reason}\n`);
+// Sure, or only a suspicion? The known message says all of it ("403 PERMISSION_DENIED: This service has been disabled
+// in this account for violation of Terms of Service"). Less than that counts only in a real error, not in an answer,
+// whose subject it may be.
+export const isCertain = (what: string, inError: boolean): boolean =>
+  (IN_SUMMARY[2].test(what) && /\b403\b|PERMISSION_DENIED|terms of service/i.test(what)) || (inError && findRefusal(what, "answer") !== undefined);
+
+// Sure: only the owner ends the pause, by deleting the file. A suspicion ends by itself, so that a false alarm doesn't
+// stop the work for weeks while the owner is away.
+export const SUSPICION_MS = 24 * 3600_000;
+export type Pause = { text: string; until?: string };
+const ENDS = "Ends by itself: ";
+export function writePause(file: string, reason: string, o: { certain: boolean; now?: number }): Pause {
+  const now = o.now ?? Date.now();
+  const old = readPause(file, now);
+  if (o.certain || !old || old.until) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${new Date(now).toISOString()} ${reason.replace(/\s+/g, " ")}\n${o.certain ? "" : `${ENDS}${new Date(now + SUSPICION_MS).toISOString()}\n`}`);
+  }
+  return readPause(file, now)!;
 }
-export const readPause = (file: string): string | undefined => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() || "no reason given" : undefined);
+export function readPause(file: string, now = Date.now()): Pause | undefined {
+  if (!fs.existsSync(file)) return undefined;
+  const text = fs.readFileSync(file, "utf8").trim() || "no reason given";
+  const last = text.split("\n").at(-1)!;
+  const until = last.startsWith(ENDS) ? last.slice(ENDS.length).trim() : undefined;
+  if (until === undefined || Number.isNaN(Date.parse(until))) return { text };
+  if (now < Date.parse(until)) return { text, until };
+  fs.rmSync(file, { force: true });
+  return undefined;
+}

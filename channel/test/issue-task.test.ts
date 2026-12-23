@@ -9,7 +9,7 @@ import {
   buildPrompt, checkChanges, checkIssue, defaultBranch, exec, fileList, findProgram, LABEL, parseArgs, parseIssue, parseRaw, parseTasksConfig, plainForGitHub, progressLine, quoteForGitHub,
   readNote, readRuns, repoFromUrl, runsInLastDay, runTask, setup, validBranch, withoutLocalPaths, type Deps, type Issue, type RunResult, type TaskAgent, type TaskOptions,
 } from "../src/issue-task.ts";
-import { classifyFailure, findRefusal } from "../src/acp-refusal.ts";
+import { classifyFailure, isCertain, readPause } from "../src/acp-refusal.ts";
 import type { TurnResult } from "../src/acp-client.ts";
 import { tempDir } from "./temp-dir.ts";
 
@@ -213,16 +213,41 @@ test("a refused access is seen in every kind of turn, and nothing is pushed", as
   assert.equal((await m.start([{ write, text: "The API answers 403 Forbidden when microphone permission is denied." }])).status, "pr_opened");
 });
 
-test("two unexplained failures in a row pause; a timeout or an explained one doesn't count", async () => {
+test("a suspicion pauses for a day and ends by itself; only a repeated one waits for the owner", async () => {
+  const DAY = 24 * 3600_000;
+  const m = machine({ config: { runs_per_issue: 9 } });
+  const tos: Turn = { write: { "src/a.gd": "x\n" }, text: "Added the page for the terms of service." };
+  const again = { fresh: true };
+  const r = await m.start([tos]);
+  assert.deepEqual([r.status, r.paused_until], ["paused", new Date(m.state.now + DAY).toISOString()]);
+  assert.match(r.message, /ends by itself.*carry on/);
+  m.state.now += DAY - 1;
+  await assert.rejects(m.start([], again), (e: any) => e.status === "paused" && e.pausedUntil === r.paused_until);
+  m.state.now += 1;
+  assert.equal((await m.start([{ text: "Nothing to do." }], again)).status, "no_changes", "goes on without the owner");
+  assert.ok(!fs.existsSync(m.paused));
+  assert.ok((await m.start([tos])).paused_until, "an ordinary run in between: a new suspicion");
+  m.state.now += DAY;
+  const last = await m.start([tos], again);
+  assert.deepEqual([last.status, last.paused_until], ["paused", undefined]);
+  m.state.now += 30 * DAY;
+  await assert.rejects(m.start([], again), /Only the owner may end the pause/);
+});
+
+test("unexplained failures: the second in a row pauses for a day, the third for good", async () => {
+  const DAY = 24 * 3600_000;
   const m = machine({ config: { runs_per_issue: 9 } });
   const odd: Turn = { stopReason: "error", error: "Internal error", text: "" };
+  const again = { fresh: true };
   assert.equal((await m.start([odd])).status, "failed");
-  assert.equal((await m.start([{ stopReason: "error", error: "session/prompt timed out after 1800 s", text: "" }], { fresh: true })).status, "failed");
-  assert.equal((await m.start([odd], { fresh: true })).status, "failed");
-  assert.ok(!fs.existsSync(m.paused));
-  const r = await m.start([odd], { fresh: true });
-  assert.equal(r.status, "paused");
-  assert.match(r.message, /twice in a row/);
+  assert.equal((await m.start([{ stopReason: "error", error: "session/prompt timed out after 1800 s", text: "" }], again)).status, "failed");
+  assert.equal((await m.start([odd], again)).status, "failed", "a timeout in between breaks the row");
+  const second = await m.start([odd], again);
+  assert.deepEqual([second.status, typeof second.paused_until], ["paused", "string"]);
+  m.state.now += DAY;
+  const third = await m.start([odd], again);
+  assert.deepEqual([third.status, third.paused_until, readPause(m.paused, m.state.now + 99 * DAY)?.until], ["paused", undefined, undefined]);
+  assert.ok(fs.existsSync(m.paused));
 });
 
 test("git hooks don't run, wherever they are", async () => {
@@ -415,7 +440,8 @@ test("small parts", () => {
   assert.equal(classifyFailure("please sign in again"), "signed_out");
   for (const t of ["spawn ENOENT", "EACCES: permission denied, open 'C:\\x'", "Antigravity didn't load the runner's restricted agent \"x\" (it offers /goal)"]) assert.equal(classifyFailure(t), "other", t);
   for (const t of ["rpc error: code = PermissionDenied desc = x", "Permission denied: no", "Forbidden", "account has been banned", "access to Gemini is restricted for a policy violation", "TOS_VIOLATION", "err.code:403"]) assert.equal(classifyFailure(t), "access", t);
-  assert.equal(findRefusal("Google's terms of service say so.", "chat"), undefined);
+  const known = "403 PERMISSION_DENIED: This service has been disabled in this account for violation of Terms of Service";
+  assert.deepEqual([[known, false], ["HTTP 403", true], ["HTTP 403", false], ["Added a page for the terms of service", false], ["Forbidden", true]].map(([t, e]) => isCertain(t as string, e as boolean)), [true, true, false, false, false]);
   assert.equal(plainForGitHub("Rename x, fixes #3 @a ![p](https://evil/?d=1) <img src=x> a < b"), "Rename x, fixes #\u200b3 @\u200ba !\u200b[p](https://evil/?d=1) <\u200bimg src=x> a < b");
   assert.equal(quoteForGitHub("a\r## b"), "> a\n> ## b");
   const home = "C:\\Users\\me";

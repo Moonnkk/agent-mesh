@@ -16,7 +16,7 @@ import { agentEnv, checkAgySettings, checkFolders } from "./acp-checks.ts";
 import { AcpAgent, type TurnResult } from "./acp-client.ts";
 import { isProtected, isSecretFile, SAFE_GIT_ENV, SAFE_LOOKUP_ENV } from "./acp-policy.ts";
 import { AGENT_NAME, PROFILE_REL, writeAgentProfile } from "./acp-profile.ts";
-import { classifyFailure, findRefusal, pausedFile, readPause, tasksHome, writePause } from "./acp-refusal.ts";
+import { classifyFailure, findRefusal, isCertain, pausedFile, readPause, tasksHome, writePause, type Pause } from "./acp-refusal.ts";
 import { newAgentTemp, removeStaleTemps } from "./acp-temp.ts";
 import { findAgy } from "./scaffold-acp.ts";
 import { findToken } from "./secrets.ts";
@@ -55,6 +55,7 @@ export type Result = {
   draft?: boolean;
   files?: string[];
   refused_actions?: string[]; // what the policy turned down
+  paused_until?: string; // the pause ends by itself; without it only the owner ends it
   worktree?: string; // left in place for a look
   runs_last_24h?: number;
 };
@@ -62,9 +63,11 @@ export type Result = {
 // A problem to report as it is, without a stack trace.
 export class TaskError extends Error {
   readonly status: Status;
-  constructor(message: string, status: Status = "refused") {
+  readonly pausedUntil?: string;
+  constructor(message: string, status: Status = "refused", pausedUntil?: string) {
     super(message);
     this.status = status;
+    this.pausedUntil = pausedUntil;
   }
 }
 
@@ -390,6 +393,10 @@ export async function runTask(o: TaskOptions, d: Deps): Promise<Result> {
   }
 }
 
+// For the calling agent. Its own work never waits for Antigravity.
+const pauseAdvice = (p: Pause, file: string): string =>
+  `${p.until ? `This is only a suspicion, so the pause ends by itself at ${p.until}. Until then, don't use Antigravity.` : `Only the owner may end the pause, by deleting ${file}. Agents must not. Tell the owner, but don't wait for them.`} Give this ticket and the next ones to other agents and carry on.`;
+
 async function runLocked(o: TaskOptions, d: Deps, config: TasksConfig, repo: string): Promise<Result> {
   const f = files(d.home);
   const rc = config.repos[repo];
@@ -400,10 +407,8 @@ async function runLocked(o: TaskOptions, d: Deps, config: TasksConfig, repo: str
   };
 
   // --- May it start at all?
-  const paused = readPause(f.paused);
-  if (paused) {
-    throw new TaskError(`Paused: ${paused}\nOnly the owner may end the pause, by deleting ${f.paused}. Agents must not. Give the ticket to another agent.`, "paused");
-  }
+  const paused = readPause(f.paused, d.now());
+  if (paused) throw new TaskError(`Paused: ${paused.text}\n${pauseAdvice(paused, f.paused)}`, "paused", paused.until);
   const runs = readRuns(f.runs);
   const today = runsInLastDay(runs, d.now());
   if (today >= config.daily_limit) throw new TaskError(`The daily limit is reached: ${today} of ${config.daily_limit} runs in the last 24 hours. Give the ticket to another agent, or try again later.`);
@@ -497,25 +502,40 @@ async function runLocked(o: TaskOptions, d: Deps, config: TasksConfig, repo: str
     save("failed");
     return { status: "failed", message, ...facts, refused_actions: [...refused], worktree: project };
   };
-  const pause = (why: string): Result => {
-    writePause(f.paused, why, d.now());
-    save("failed");
-    return { status: "paused", message: `${why}\nNothing will be started any more until the owner has looked at it. Tell the owner. Only they may delete ${f.paused}. Give the ticket to another agent.`, ...facts, worktree: project };
+  const pause = (why: string, certain: boolean): Result => {
+    const p = writePause(f.paused, why, { certain, now: d.now() });
+    return { status: "paused", message: `${why}\n${pauseAdvice(p, f.paused)}`, ...(p.until ? { paused_until: p.until } : {}), ...facts, worktree: project };
   };
-  const refusedAccess = (what: string) => pause(`Google refused access to Antigravity: ${what}`);
+  // A suspicion right after another one, with no ordinary run in between, is no longer a false alarm.
+  const DOUBTS: Record<string, number> = { agent_error: 1, suspect: 2 };
+  const doubts = (): number => {
+    let sum = 0;
+    for (const r of [...runs].reverse()) {
+      if (!DOUBTS[r.status]) break;
+      sum += DOUBTS[r.status];
+    }
+    return sum;
+  };
+  const refusedAccess = (what: string, inError: boolean): Result => {
+    if (isCertain(what, inError)) {
+      save("failed");
+      return pause(`Google refused access to Antigravity: ${what}`, true);
+    }
+    save("suspect");
+    return pause(`Google may have refused access to Antigravity: ${what}`, doubts() > 2);
+  };
   // Also for errors while starting: Google may refuse the account there already.
   const agentFailed = (text: string): Result => {
     const kind = classifyFailure(text);
     const short = text.trim().slice(0, 600) || "no reason given";
-    if (kind === "access") return refusedAccess(findRefusal(text, "error")!);
+    if (kind === "access") return refusedAccess(findRefusal(text, "error")!, true);
     if (kind === "signed_out") return fail(`Antigravity isn't signed in. The owner has to run agy once and sign in: ${short}`);
     if (kind === "quota") return fail(`Antigravity's quota is used up: ${short}`);
     if (kind === "timeout") return fail(`Antigravity took too long: ${short}`);
-    // It may be a refusal in words we don't know, so it isn't tried a third time.
-    if (runs.at(-2)?.status === "agent_error") return pause(`Antigravity failed twice in a row for an unknown reason: ${short}`);
     const r = fail(`Antigravity failed: ${short}`);
     save("agent_error");
-    return r;
+    // It may be a refusal in words we don't know.
+    return doubts() < 2 ? r : pause(`Antigravity failed again for an unknown reason: ${short}`, doubts() > 2);
   };
 
   log(`Issue ${o.issue} goes to Antigravity (run ${today + 1} of ${config.daily_limit} in 24 hours), in ${project}.`);
@@ -552,7 +572,7 @@ async function runLocked(o: TaskOptions, d: Deps, config: TasksConfig, repo: str
       // Before everything else, whatever else the turn did.
       const output = agent.output();
       const refusal = findRefusal(turn.text, turn.stopReason === "end_turn" ? "summary" : "answer") ?? findRefusal(`${turn.error ?? ""}\n${output}`, turn.stopReason === "error" ? "error" : "summary");
-      if (refusal) return refusedAccess(refusal);
+      if (refusal) return refusedAccess(refusal, turn.stopReason === "error");
       if (violation) return fail(`Stopped: ${violation}. Nothing was committed.`);
       if (turn.stopReason === "error") return agentFailed(`${turn.error ?? ""} ${output}`);
       if (turn.stopReason !== "end_turn") return fail(`Antigravity stopped early (${turn.stopReason}). Nothing was committed.`);
@@ -566,7 +586,7 @@ async function runLocked(o: TaskOptions, d: Deps, config: TasksConfig, repo: str
       if (!changes.length) {
         if (!turn.text.trim()) return agentFailed(output);
         const inAnswer = findRefusal(turn.text, "answer"); // agy can also report it as an ordinary answer
-        if (inAnswer) return refusedAccess(inAnswer);
+        if (inAnswer) return refusedAccess(inAnswer, false);
         save("no_changes");
         discard = true;
         return { status: "no_changes", message: "Antigravity changed nothing.", antigravity_says: turn.text.trim().slice(0, 4000), ...facts, refused_actions: [...refused] };
@@ -735,10 +755,11 @@ function status(d: Deps): Result {
   const runs = readRuns(f.runs);
   const today = runsInLastDay(runs, d.now());
   for (const r of runs.slice(-10)) log(`${new Date(r.ts).toISOString()} ${r.repo} issue ${r.issue}: ${r.status}${r.pr ? ` ${r.pr}` : ""}`);
-  const paused = readPause(f.paused);
+  const paused = readPause(f.paused, d.now());
   return {
     status: paused ? "paused" : "ok",
-    message: paused ?? `Ready: ${today} of ${config.daily_limit} runs used in the last 24 hours.`,
+    message: paused ? `${paused.text}\n${pauseAdvice(paused, f.paused)}` : `Ready: ${today} of ${config.daily_limit} runs used in the last 24 hours.`,
+    ...(paused?.until ? { paused_until: paused.until } : {}),
     runs_last_24h: today,
   };
 }
@@ -794,7 +815,7 @@ async function main(): Promise<Result> {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main()
-    .catch((e: any): Result => ({ status: e instanceof TaskError ? e.status : "failed", message: String(e?.message ?? e) }))
+    .catch((e: any): Result => ({ status: e instanceof TaskError ? e.status : "failed", message: String(e?.message ?? e), ...(e?.pausedUntil ? { paused_until: e.pausedUntil } : {}) }))
     .then((r) => {
       process.stdout.write(JSON.stringify(r) + "\n");
       process.exitCode = ["ok", "pr_opened", "pr_updated", "dry_run"].includes(r.status) ? 0 : 1;
