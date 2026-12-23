@@ -13,7 +13,7 @@ Last updated: 2026-12-23. Everything is on `main`; there are no open feature bra
 | Antigravity woken from Discord ([docs/antigravity.md](docs/antigravity.md)) | yes | yes, on 2026-12-21, one bot |
 | Antigravity works on GitHub issues (`npm run issue-task`, §9 there) | yes | yes, three real tickets, all merged |
 
-Two security reviews are done, and their findings are fixed: [docs/discord.md](docs/discord.md) §9, [docs/antigravity.md](docs/antigravity.md) §6.5 and §6.6.
+Three security reviews are done, and their findings are fixed: [docs/discord.md](docs/discord.md) §9, [docs/antigravity.md](docs/antigravity.md) §6.5, §6.6 and the end of §9.
 
 ## Next
 

@@ -286,15 +286,21 @@ lead agent ── npm run issue-task --issue 12 ──▶ issue-task.ts
 
 **Who does what.** Antigravity reads and writes files in the worktree and nothing else: no shell, no web, no GitHub. It can't run tests, so CI is the first run. The command does the rest and never merges. A second run with `--note-file` puts corrections on the same branch. Every 30 s the command says on stderr how long the agent has been working and when it last sent anything, so a hang shows.
 
-**What starts a run.** Only an open issue with the label `agent:antigravity`, written by an account in `authors`, in a repository the owner set up. GitHub names the author of an issue, not who edited it: anyone with write access to the repository can change the text. Don't set it up for repositories where you don't trust those people.
+**What starts a run.** Only an open issue with the label `agent:antigravity`, written by an account in `authors`, in a repository the owner set up. If anyone else edited the text or the title, the issue is refused. Comments aren't read. Setting up a repository needs the owner at a terminal (`--setup` asks), because it decides which programs run on the changed files; interpreters and shells are refused as tools.
 
 **Brakes**, all in code and stored in `~/.agent-mesh-tasks` (outside every project):
 
 - One run at a time (lock file).
-- `daily_limit` (5) runs in any 24 hours, all repositories together; `runs_per_issue` (2), then the ticket goes back to the lead. Failed runs count. An unreadable history stops everything.
-- If Google refuses access (403, `PERMISSION_DENIED`, a Terms of Service message), `PAUSED.txt` is written and every later run is refused until the owner deletes it. The command never retries: a suspension after a reinstatement is reported to be permanent.
+- `daily_limit` (5) runs in any 24 hours, all repositories together; `runs_per_issue` (2), then the ticket goes back to the lead. Failed runs count. A missing or unreadable history stops everything.
+- If Google refuses access (403, `PERMISSION_DENIED`, a Terms of Service message), `PAUSED.txt` is written and every later run is refused until the owner deletes it, the Discord runner's (§3) included. The answer, the error and everything `agy` prints are searched after every turn, before anything is pushed. Its exact words for a suspension aren't known, so two unexplained failures in a row pause as well, and a false alarm is possible. The command never retries: a suspension after a reinstatement is reported to be permanent.
 
-**Checks before the commit**, on top of the policy per call: only added or edited ordinary files (no deletions, links or new executables); no protected or secrets files; nothing that looks like a token; no local paths. Any violation of §3.5 discards the run. In the pull request the agent's words are quoted, and can't mention people or close other issues.
+The brakes hold for the command, not for an agent with a free shell: that one could delete the files in `~/.agent-mesh-tasks` or start `agy` itself. Its rules forbid it, and a deny rule for that folder in its settings helps.
+
+**Checks before the commit**, on top of the policy per call: only added or edited ordinary files (no deletions, links or new executables); no protected or secrets files; nothing that goes through a git filter (LFS), because the diff wouldn't show it; nothing that looks like a token; no path into the worktree or the owner's user folder. Git hooks are off for all of it, since the agent may have written what they run. Any violation of §3.5 discards the run. In the pull request the agent's words are quoted, and can't mention people, close other issues or load pictures. In the JSON result they are in `antigravity_says`, apart from the command's own `message`.
+
+**Notes** (`--note-file`) go to Google, so a file with a token, a secrets file, or anything in a settings folder of the home folder (`~/.*`) is refused.
+
+**CI** runs the agent's code before anyone reviewed it. Give workflows for pull requests no secrets and only read access.
 
 **Tools** (`tools` in the config: formatter, linter) get the changed files as arguments and run in the owner's checkout, because they look for their settings in the current folder and those can run code (`gdlintrc` is loaded with an unsafe YAML loader). They must not run project code: a test runner doesn't belong there. If one complains, the agent gets its output, twice at most; after that the pull request is a draft.
 
@@ -303,3 +309,5 @@ lead agent ── npm run issue-task --issue 12 ──▶ issue-task.ts
 **First real tickets** (2026-12-22): three in a private project, all merged. The first took 3.5 minutes and its review found nothing.
 
 **Live check** (2026-12-22, `agy` 1.6.1, a local repository and a stand-in for `gh`): a small GDScript class with tests took 86 s, a correction 39 s, both clean in `gdformat` and `gdlint`. It found two bugs, both fixed: the worktree was deleted while `agy` still locked it, and `agy` links files with their full local path.
+
+**Security review** (2026-12-23, by an independent agent, with proofs against a fake `agy`): two serious findings, both fixed. Refusals were missed when the turn also changed files, came in a fix round, or only showed in the printed output; and git hooks could run code the agent wrote. Also fixed: `--setup` and a state folder of its own for any caller, notes from any file, token and path checks that NUL bytes, `-diff` files or doubled backslashes got around, issues edited by others, a race for a stale lock, and issue titles that could close other issues. Accepted: a clock set forward by a day resets the daily limit.

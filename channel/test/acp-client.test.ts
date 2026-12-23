@@ -274,3 +274,17 @@ test("restricted agent: a command list from a failed resume doesn't count for th
   const { opts } = setup({ restrictedAgent: true, commandsWaitMs: 300, resumeSessionId: "old" }, { FAKE_LOAD_FAILS: "1", FAKE_COMMANDS: "none" });
   await assert.rejects(AcpAgent.start(opts), /didn't say which commands it offers/);
 });
+
+test("what the agent prints outside the protocol arrives uncut, from both streams", async () => {
+  let out = "";
+  const code = `console.log("plain 403 line"); process.stderr.write("x".repeat(2000) + " PERMISSION_DENIED"); setTimeout(() => process.exit(1), 300)`;
+  await assert.rejects(
+    AcpAgent.start({
+      command: process.execPath, args: ["-e", code], cwd: process.cwd(), env: {}, mcpServers: [],
+      policy: { projectRoot: process.cwd(), serverName: "none" }, onViolation: () => {}, onExit: () => {}, onOutput: (t) => void (out += t),
+    }),
+    /exited/,
+  );
+  assert.match(out, /plain 403 line/);
+  assert.match(out, /x{2000} PERMISSION_DENIED/);
+});

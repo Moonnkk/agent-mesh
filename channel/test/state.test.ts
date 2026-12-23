@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -135,4 +136,22 @@ test("failing to restrict a file warns instead of crashing", () => {
     console.error = original;
   }
   assert.match(String(errors[0]), /couldn't restrict .*nope\.json/);
+});
+
+test("lock: of several processes that find a stale lock, one gets it", async () => {
+  const dir = tmp();
+  const script = path.join(dir, "take.mjs");
+  const url = new URL("../src/state.ts", import.meta.url).href;
+  // All wait for the same moment, then hold the lock until the end.
+  fs.writeFileSync(script, `import { acquireLock } from ${JSON.stringify(url)};
+const [file, at] = process.argv.slice(2);
+while (Date.now() < Number(at));
+try { acquireLock([file]); console.log("got"); } catch { console.log("no"); }
+await new Promise((r) => setTimeout(r, 1500));`);
+  const lock = path.join(dir, "x.lock");
+  fs.writeFileSync(lock, "999999999");
+  const at = String(Date.now() + 2500);
+  const out = await Promise.all(Array.from({ length: 4 }, () => new Promise<string>((resolve) => execFile(process.execPath, [script, lock, at], (_e, stdout) => resolve(stdout.trim())))));
+  assert.equal(out.filter((o) => o === "got").length, 1, out.join());
+  assert.equal(fs.existsSync(`${lock}.takeover`), false);
 });

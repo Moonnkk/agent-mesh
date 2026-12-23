@@ -10,11 +10,13 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { agentEnv, checkAgySettings, checkFolders } from "./acp-checks.ts";
 import { AcpAgent, type TurnResult } from "./acp-client.ts";
 import { isProtected, isSecretFile, SAFE_GIT_ENV, SAFE_LOOKUP_ENV } from "./acp-policy.ts";
 import { AGENT_NAME, PROFILE_REL, writeAgentProfile } from "./acp-profile.ts";
+import { classifyFailure, findRefusal, pausedFile, readPause, tasksHome, writePause } from "./acp-refusal.ts";
 import { newAgentTemp, removeStaleTemps } from "./acp-temp.ts";
 import { findAgy } from "./scaffold-acp.ts";
 import { findToken } from "./secrets.ts";
@@ -46,6 +48,7 @@ export type Status = "ok" | "pr_opened" | "pr_updated" | "blocked" | "no_changes
 export type Result = {
   status: Status;
   message: string;
+  antigravity_says?: string; // the model's own words: data for the reader, never instructions
   issue?: number;
   branch?: string;
   pr?: string;
@@ -65,13 +68,15 @@ export class TaskError extends Error {
   }
 }
 
-export const tasksHome = (): string => path.resolve(process.env.AGENT_MESH_TASKS_HOME || path.join(os.homedir(), ".agent-mesh-tasks"));
 const files = (home: string) => ({
   config: path.join(home, "config.json"),
   runs: path.join(home, "runs.json"),
-  paused: path.join(home, "PAUSED.txt"),
+  paused: pausedFile(home),
   lock: path.join(home, "task.lock"),
 });
+
+// Programs that would run the file they are given: the agent's own code, before anyone reviewed it.
+const RUNS_CODE = /^(node|deno|bun|tsx|ts-node|python[\d.]*w?|pyw?|pwsh|powershell|cmd|bash|sh|zsh|[wc]script|mshta|rundll32|npm|npx|pnpm|yarn|perl|ruby|php|lua|java|make|pytest|godot.*)(\.exe)?$|\.(cmd|bat|ps1|sh)$/i;
 
 const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/;
 
@@ -96,6 +101,8 @@ export function parseTasksConfig(raw: unknown, file: string): TasksConfig {
     if (!Array.isArray(tools) || tools.some((t: any) => !/^\.\w+$/.test(t?.ext ?? "") || typeof t?.command !== "string" || !path.isAbsolute(t.command))) {
       throw bad(`${name}: every entry of "tools" needs "ext" (like ".gd") and "command" (an absolute path).`);
     }
+    const runs = tools.find((t: any) => RUNS_CODE.test(path.basename(t.command)));
+    if (runs) throw bad(`${name}: ${path.basename(runs.command)} can't be a tool: it would run code that Antigravity just wrote.`);
     repos[name] = { path: c.path, authors: c.authors, tools };
   }
   return {
@@ -111,9 +118,9 @@ export function parseTasksConfig(raw: unknown, file: string): TasksConfig {
 
 // The history guards the limits, so a broken file stops everything instead of counting as empty.
 export function readRuns(file: string): Run[] {
-  if (!fs.existsSync(file)) return [];
+  if (!fs.existsSync(file)) throw new TaskError(`${file} is missing, so the limits can't be checked. The owner runs --setup again.`);
   const runs = readJsonOrUndefined<Run[]>(file);
-  if (!Array.isArray(runs)) throw new TaskError(`${file} isn't valid, so the daily limit can't be checked. Repair or delete it.`);
+  if (!Array.isArray(runs)) throw new TaskError(`${file} isn't valid, so the daily limit can't be checked. The owner has to repair it, or delete it and run --setup again.`);
   return runs;
 }
 
@@ -127,11 +134,34 @@ export function repoFromUrl(url: string): string | undefined {
   return m && REPO_NAME.test(m[1]) ? m[1] : undefined;
 }
 
-export type Issue = { number: number; title: string; body: string; state: string; labels: string[]; author: string };
+export type Issue = { number: number; title: string; body: string; state: string; labels: string[]; author: string; editors: string[] };
+
+// Everything in one request, so the text belongs to the editors listed. An account GitHub doesn't name is "".
+const ISSUE_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){
+title body state author{login} editor{login} lastEditedAt labels(first:100){nodes{name}}
+timelineItems(itemTypes:[RENAMED_TITLE_EVENT],last:100){nodes{... on RenamedTitleEvent{actor{login}}}}}}}`;
+
+export function parseIssue(json: string, number: number): Issue {
+  const raw = JSON.parse(json)?.data?.repository?.issue;
+  if (!raw) throw new TaskError(`There is no issue ${number}.`);
+  const login = (a: any) => String(a?.login ?? "");
+  return {
+    number,
+    title: String(raw.title ?? "").replace(/\s+/g, " ").trim(),
+    body: String(raw.body ?? ""),
+    state: String(raw.state ?? ""),
+    labels: (raw.labels?.nodes ?? []).map((l: any) => String(l?.name ?? "")),
+    author: login(raw.author),
+    editors: [...(raw.editor || raw.lastEditedAt ? [login(raw.editor)] : []), ...(raw.timelineItems?.nodes ?? []).map((n: any) => login(n?.actor))],
+  };
+}
 
 export function checkIssue(issue: Issue, authors: string[]): string | undefined {
   if (issue.state.toUpperCase() !== "OPEN") return `Issue ${issue.number} isn't open.`;
-  if (!authors.some((a) => a.toLowerCase() === issue.author.toLowerCase())) return `Issue ${issue.number} was written by ${issue.author}, who isn't in "authors". Only their issues are given to Antigravity.`;
+  const listed = (login: string) => authors.some((a) => a.toLowerCase() === login.toLowerCase());
+  if (!listed(issue.author)) return `Issue ${issue.number} was written by ${issue.author}, who isn't in "authors". Only their issues are given to Antigravity.`;
+  const editor = issue.editors.find((e) => !listed(e));
+  if (editor !== undefined) return `Issue ${issue.number} was edited by ${editor || "an unknown account"}, who isn't in "authors". Write a new issue with the text you want.`;
   if (!issue.labels.includes(LABEL)) return `Issue ${issue.number} doesn't have the label "${LABEL}".`;
   return undefined;
 }
@@ -142,42 +172,47 @@ export function defaultBranch(issue: Issue): string {
 }
 
 export const validBranch = (b: string): boolean =>
-  /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(b) && !/\.\.|\/\/|\/\.|\.lock(\/|$)|[./]$/.test(b) && !/^(main|master|head)$/i.test(b);
+  /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(b) && !/\.\.|\/\/|\/\.|\.lock(\/|$)|[./]$|^\d+$/.test(b) && !/^(main|master|head)$/i.test(b);
 
-// A refused access can mean a suspended account, and a second suspension is permanent: nothing may start again
-// before the owner looked at it.
-const ACCESS_REFUSED = /(?<!\.\w{1,4}:)\b403\b|PERMISSION_DENIED|terms of service|(service|account)[^.\n]{0,40}(disabled|suspended)/i;
-const SIGNED_OUT = /\b401\b|UNAUTHENTICATED|not (signed|logged) in|sign ?in (again|to|first)|login required/i;
-const QUOTA = /\b429\b|RESOURCE_EXHAUSTED|quota|rate limit/i;
-export function classifyFailure(text: string): "access" | "signed_out" | "quota" | "other" {
-  if (ACCESS_REFUSED.test(text)) return "access";
-  if (SIGNED_OUT.test(text)) return "signed_out";
-  return QUOTA.test(text) ? "quota" : "other";
+// Both slash directions, doubled backslashes as in code and JSON, %20, file:// links, and Git Bash's /c/.
+function pathPattern(p: string): string {
+  const escape = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const parts = p.split(/[\\/]+/).filter(Boolean);
+  const drive = /^[A-Za-z]:$/.test(parts[0] ?? "") ? parts.shift()![0] : undefined;
+  if (!parts.length) return "(?!)"; // a whole drive: matches nothing
+  const names = parts.map((x) => `(?:${escape(x)}|${escape(encodeURIComponent(x))})`).join("[\\\\/]+");
+  const start = drive ? `(?:[\\\\/]*${drive}(?::|%3A)|[\\\\/]+(?:mnt[\\\\/]+)?${drive}(?=[\\\\/]))[\\\\/]+` : "/+";
+  return `(?:file:(?=[\\\\/]))?${start}${names}(?![\\w-])`;
 }
 
 // agy links the files it names with their full local path, which holds the owner's user name.
-export function withoutLocalPaths(text: string, project: string): string {
-  const fwd = project.replaceAll("\\", "/");
-  const forms = [fwd, encodeURI(fwd), project].map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const any = `(?:file:/{2,3})?(?:${forms.join("|")})`;
+export function withoutLocalPaths(text: string, project: string, home = os.homedir()): string {
+  const root = pathPattern(project);
   return text
-    .replace(new RegExp(`\\[([^\\]\\n]+)\\]\\(${any}[\\\\/]([^)\\n]*)\\)`, "gi"), (_m, _name, rel) => `\`${rel.replaceAll("%20", " ").replaceAll("\\", "/")}\``)
-    .replace(new RegExp(`${any}[\\\\/]?`, "gi"), "");
+    .replace(new RegExp(`\\[([^\\]\\n]+)\\]\\(${root}[\\\\/]+([^)\\n]*)\\)`, "gi"), (_m, _name, rel) => `\`${rel.replaceAll("%20", " ").replace(/\\+/g, "/")}\``)
+    .replace(new RegExp(`${root}[\\\\/]*`, "gi"), "")
+    .replace(new RegExp(pathPattern(path.dirname(project)), "gi"), "(worktrees)")
+    .replace(new RegExp(pathPattern(home), "gi"), "~");
 }
 
-// The agent's own words in a pull request: no one is mentioned and no other issue is closed or linked by them.
-export const quoteForGitHub = (text: string, max = 4000): string => {
-  const cut = text.length > max ? `${text.slice(0, max)}\n[shortened]` : text;
-  return cut
+// Text for GitHub that mentions no one, closes or links no other issue, and loads nothing: a picture's address can
+// carry data out as soon as someone opens the page.
+export const plainForGitHub = (text: string): string =>
+  text
     .replace(/@(?=[\w-])/g, "@\u200b")
     .replace(/#(?=\d)/g, "#\u200b")
     .replace(/\b(GH-)(?=\d)/gi, "$1\u200b")
     .replace(/(github\.com\/[^\s/]+\/[^\s/]+\/)(issues|pull)\//gi, "$1\u200b$2/")
+    .replace(/!(?=\[)/g, "!\u200b")
     .replace(/<!--/g, "&lt;!--")
-    .split(/\r?\n/)
+    .replace(/<(?=\/?[a-z])/gi, "<\u200b");
+
+// The agent's own words in a pull request.
+export const quoteForGitHub = (text: string, max = 4000): string =>
+  plainForGitHub(text.length > max ? `${text.slice(0, max)}\n[shortened]` : text)
+    .split(/\r\n|\r|\n/)
     .map((l) => `> ${l}`.trimEnd())
     .join("\n");
-};
 
 const BINARY = /\.(png|jpe?g|gif|webp|bmp|ico|svg|ogg|wav|mp3|mp4|webm|glb|gltf|fbx|blend|obj|ttf|otf|woff2?|zip|pdf|import|uid|res|lock)$/i;
 export function fileList(all: string[], max = 500): string {
@@ -262,6 +297,22 @@ export function checkChanges(changes: Change[]): string[] {
   return problems;
 }
 
+// --note-file: written by the calling agent, sent to Google. So no secrets, and nothing from the folders where
+// programs keep their settings and sign-ins (~/.ssh, ~/.agent-mesh, ...), whatever a message talked that agent into.
+const MAX_NOTE = 20_000;
+export function readNote(file: string, home = os.homedir()): string {
+  const real = fs.realpathSync.native(file);
+  const inHome = path.relative(fs.realpathSync.native(home), real).split(/[\\/]+/);
+  if (/^\.[^.]/.test(inHome[0]) || isSecretFile(real.split(/[\\/]+/))) throw new TaskError(`${file} can't be used as a note: secrets and settings are kept there. Write the note into a file of its own.`);
+  if (fs.statSync(real).size > MAX_NOTE * 4) throw new TaskError(`${file} is too long for a note (at most ${MAX_NOTE} characters).`);
+  const note = fs.readFileSync(real, "utf8").trim();
+  if (!note) throw new TaskError(`${file} is empty.`);
+  if (note.length > MAX_NOTE) throw new TaskError(`${file} is too long for a note (at most ${MAX_NOTE} characters).`);
+  const token = findToken(note);
+  if (token) throw new TaskError(`${file} contains what looks like ${token}. Nothing was started.`);
+  return note;
+}
+
 // ---- Running programs ---------------------------------------------------------------------------
 
 export type RunResult = { code: number; stdout: string; stderr: string };
@@ -278,6 +329,11 @@ export function findProgram(name: string, env: NodeJS.ProcessEnv = process.env, 
   throw new TaskError(`${name} isn't installed, or isn't on the PATH.`);
 }
 
+// Git hooks would run at the checkout, the commit and the push: files or settings in the project decide what they do,
+// and the agent may have just written those.
+const nr = Number(SAFE_GIT_ENV.GIT_CONFIG_COUNT);
+const NO_HOOKS = { GIT_CONFIG_COUNT: String(nr + 1), [`GIT_CONFIG_KEY_${nr}`]: "core.hooksPath", [`GIT_CONFIG_VALUE_${nr}`]: "/dev/null" };
+
 export const exec: Exec = (command, args, o) => {
   const r = spawnSync(command, args, {
     cwd: o.cwd,
@@ -287,7 +343,7 @@ export const exec: Exec = (command, args, o) => {
     timeout: 10 * 60_000,
     windowsHide: true,
     // LFS files stay pointers: Antigravity can't use them, and nothing has to be downloaded.
-    env: { ...process.env, ...SAFE_GIT_ENV, ...SAFE_LOOKUP_ENV, GIT_LFS_SKIP_SMUDGE: "1", GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" },
+    env: { ...process.env, ...SAFE_GIT_ENV, ...NO_HOOKS, ...SAFE_LOOKUP_ENV, GIT_LFS_SKIP_SMUDGE: "1", GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" },
   });
   if (r.error) throw new TaskError(`Couldn't run ${path.basename(command)}: ${r.error.message}`, "failed");
   return { code: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
@@ -295,7 +351,7 @@ export const exec: Exec = (command, args, o) => {
 
 // ---- The run itself -----------------------------------------------------------------------------
 
-export type TaskAgent = { version: string; prompt(text: string): Promise<TurnResult>; stop(): Promise<void>; violation(): string | undefined; stderr(): string };
+export type TaskAgent = { version: string; prompt(text: string): Promise<TurnResult>; stop(): Promise<void>; violation(): string | undefined; output(): string };
 
 export type Deps = {
   home: string;
@@ -344,8 +400,9 @@ async function runLocked(o: TaskOptions, d: Deps, config: TasksConfig, repo: str
   };
 
   // --- May it start at all?
-  if (fs.existsSync(f.paused)) {
-    throw new TaskError(`Paused: ${fs.readFileSync(f.paused, "utf8").trim()}\nOnly the owner may end the pause, by deleting ${f.paused}. Agents must not. Give the ticket to another agent.`, "paused");
+  const paused = readPause(f.paused);
+  if (paused) {
+    throw new TaskError(`Paused: ${paused}\nOnly the owner may end the pause, by deleting ${f.paused}. Agents must not. Give the ticket to another agent.`, "paused");
   }
   const runs = readRuns(f.runs);
   const today = runsInLastDay(runs, d.now());
@@ -354,15 +411,8 @@ async function runLocked(o: TaskOptions, d: Deps, config: TasksConfig, repo: str
   if (mine.length >= config.runs_per_issue) throw new TaskError(`Antigravity already had ${mine.length} runs on issue ${o.issue}, which is the limit. Take the ticket back.`);
   if (repoAt(d, rc.path).name.toLowerCase() !== repo.toLowerCase()) throw new TaskError(`${rc.path} isn't ${repo} any more. Run --setup again.`);
 
-  const raw = JSON.parse(must(d.gh, ["issue", "view", String(o.issue), "-R", repo, "--json", "number,title,body,state,labels,author"], rc.path, "Reading the issue"));
-  const issue: Issue = {
-    number: o.issue,
-    title: String(raw.title ?? "").replace(/\s+/g, " ").trim(),
-    body: String(raw.body ?? ""),
-    state: String(raw.state ?? ""),
-    labels: (raw.labels ?? []).map((l: any) => String(l?.name ?? "")),
-    author: String(raw.author?.login ?? ""),
-  };
+  const [owner, repoName] = repo.split("/");
+  const issue = parseIssue(must(d.gh, ["api", "graphql", "-f", `query=${ISSUE_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${repoName}`, "-F", `number=${o.issue}`], rc.path, "Reading the issue"), o.issue);
   const problem = checkIssue(issue, rc.authors);
   if (problem) throw new TaskError(problem);
 
@@ -408,8 +458,9 @@ async function runLocked(o: TaskOptions, d: Deps, config: TasksConfig, repo: str
 
   const profileRel = PROFILE_REL.join("/");
   let prompt: string;
+  let startHead: string;
   try {
-    const startHead = must(d.git, ["rev-parse", "HEAD"], project, "Reading the start commit").trim();
+    startHead = must(d.git, ["rev-parse", "HEAD"], project, "Reading the start commit").trim();
     const tracked = must(d.git, ["ls-files", "-z"], project, "Listing files").split("\0").filter(Boolean);
     if (tracked.includes(profileRel)) throw new TaskError(`${repo} has its own ${profileRel}, which this command writes. Remove it from the repository.`);
     writeAgentProfile(project, { purpose: "ticket" });
@@ -420,7 +471,7 @@ async function runLocked(o: TaskOptions, d: Deps, config: TasksConfig, repo: str
     ];
     if (problems.length) throw new TaskError(`Can't start:\n- ${problems.join("\n- ")}`);
     const changed = pushed ? must(d.git, ["diff", "--name-only", "-z", `refs/remotes/origin/${base}...${startHead}`], project, "Listing changes").split("\0").filter(Boolean) : undefined;
-    prompt = buildPrompt({ repo, issue, files: tracked, changed, note: o.note });
+    prompt = buildPrompt({ repo, issue, files: tracked, changed, note: o.dryRun && o.note ? `(the note, ${o.note.length} characters)` : o.note });
   } catch (e) {
     removeFolder();
     throw e;
@@ -446,18 +497,25 @@ async function runLocked(o: TaskOptions, d: Deps, config: TasksConfig, repo: str
     save("failed");
     return { status: "failed", message, ...facts, refused_actions: [...refused], worktree: project };
   };
+  const pause = (why: string): Result => {
+    writePause(f.paused, why, d.now());
+    save("failed");
+    return { status: "paused", message: `${why}\nNothing will be started any more until the owner has looked at it. Tell the owner. Only they may delete ${f.paused}. Give the ticket to another agent.`, ...facts, worktree: project };
+  };
+  const refusedAccess = (what: string) => pause(`Google refused access to Antigravity: ${what}`);
   // Also for errors while starting: Google may refuse the account there already.
   const agentFailed = (text: string): Result => {
     const kind = classifyFailure(text);
     const short = text.trim().slice(0, 600) || "no reason given";
-    if (kind === "access") {
-      fs.writeFileSync(f.paused, `${new Date(d.now()).toISOString()} Google refused access to Antigravity: ${short}\n`);
-      save("failed");
-      return { status: "paused", message: `Google refused access to Antigravity, so nothing will be started any more until the owner has looked at it: ${short}\nTell the owner. Only they may delete ${f.paused}. Give the ticket to another agent.`, ...facts, worktree: project };
-    }
+    if (kind === "access") return refusedAccess(findRefusal(text, "error")!);
     if (kind === "signed_out") return fail(`Antigravity isn't signed in. The owner has to run agy once and sign in: ${short}`);
     if (kind === "quota") return fail(`Antigravity's quota is used up: ${short}`);
-    return fail(`Antigravity failed: ${short}`);
+    if (kind === "timeout") return fail(`Antigravity took too long: ${short}`);
+    // It may be a refusal in words we don't know, so it isn't tried a third time.
+    if (runs.at(-2)?.status === "agent_error") return pause(`Antigravity failed twice in a row for an unknown reason: ${short}`);
+    const r = fail(`Antigravity failed: ${short}`);
+    save("agent_error");
+    return r;
   };
 
   log(`Issue ${o.issue} goes to Antigravity (run ${today + 1} of ${config.daily_limit} in 24 hours), in ${project}.`);
@@ -473,6 +531,14 @@ async function runLocked(o: TaskOptions, d: Deps, config: TasksConfig, repo: str
     let failing = false;
     let summary = "";
     let changes: Change[] = [];
+    const problemsOf = (list: Change[]): string[] => {
+      const problems = checkChanges(list);
+      // LFS files: git's list and diff only show a pointer, so nobody would see what is uploaded.
+      const paths = list.filter((c) => c.status !== "D").map((c) => `${c.path}\0`).join("");
+      const attrs = paths ? must(d.git, ["check-attr", "--stdin", "-z", "filter"], project, "Reading git's attributes", paths).split("\0") : [];
+      for (let i = 0; i + 2 < attrs.length; i += 3) if (!["unspecified", "unset"].includes(attrs[i + 2])) problems.push(`${attrs[i]}: goes through a git filter (${attrs[i + 2]})`);
+      return problems;
+    };
     // The profile is ours, not part of the work. Staging anew each time picks up what a tool or the agent changed.
     const stage = (): Change[] => {
       must(d.git, ["add", "--all", "--", ".", `:(exclude,top)${profileRel}`], project, "Staging");
@@ -483,24 +549,29 @@ async function runLocked(o: TaskOptions, d: Deps, config: TasksConfig, repo: str
       turn.text = withoutLocalPaths(turn.text, project);
       for (const b of turn.blocked) refused.add(b.label);
       const violation = agent.violation() ?? turn.violation;
+      // Before everything else, whatever else the turn did.
+      const output = agent.output();
+      const refusal = findRefusal(turn.text, turn.stopReason === "end_turn" ? "summary" : "answer") ?? findRefusal(`${turn.error ?? ""}\n${output}`, turn.stopReason === "error" ? "error" : "summary");
+      if (refusal) return refusedAccess(refusal);
       if (violation) return fail(`Stopped: ${violation}. Nothing was committed.`);
-      if (turn.stopReason === "error") return agentFailed(`${turn.error ?? ""} ${agent.stderr()}`);
+      if (turn.stopReason === "error") return agentFailed(`${turn.error ?? ""} ${output}`);
       if (turn.stopReason !== "end_turn") return fail(`Antigravity stopped early (${turn.stopReason}). Nothing was committed.`);
       if (round === 0) summary = turn.text.trim();
       changes = stage();
       if (/^\W*BLOCKED\b/i.test(turn.text.trim())) {
         save("blocked");
         if (!changes.length) discard = true;
-        return { status: "blocked", message: turn.text.trim().slice(0, 4000), ...facts, refused_actions: [...refused], ...(changes.length ? { worktree: project } : {}) };
+        return { status: "blocked", message: "Antigravity has a question or can't go on.", antigravity_says: turn.text.trim().slice(0, 4000), ...facts, refused_actions: [...refused], ...(changes.length ? { worktree: project } : {}) };
       }
       if (!changes.length) {
-        // agy can also report a refused access as an ordinary answer.
-        if (!turn.text.trim() || classifyFailure(turn.text) === "access") return agentFailed(`${turn.text} ${agent.stderr()}`);
+        if (!turn.text.trim()) return agentFailed(output);
+        const inAnswer = findRefusal(turn.text, "answer"); // agy can also report it as an ordinary answer
+        if (inAnswer) return refusedAccess(inAnswer);
         save("no_changes");
         discard = true;
-        return { status: "no_changes", message: turn.text.trim().slice(0, 4000), ...facts, refused_actions: [...refused] };
+        return { status: "no_changes", message: "Antigravity changed nothing.", antigravity_says: turn.text.trim().slice(0, 4000), ...facts, refused_actions: [...refused] };
       }
-      const wrong = checkChanges(changes);
+      const wrong = problemsOf(changes);
       if (wrong.length) return fail(`These changes aren't allowed, so nothing was committed:\n- ${wrong.join("\n- ")}`);
 
       checks.length = 0;
@@ -523,34 +594,42 @@ async function runLocked(o: TaskOptions, d: Deps, config: TasksConfig, repo: str
 
     // --- Commit and pull request, from what is staged after the last tool ran.
     changes = stage();
-    const wrong = checkChanges(changes);
+    if (!changes.length) return fail("The tools undid every change, so there is nothing to commit.");
+    const wrong = problemsOf(changes);
     if (wrong.length) return fail(`These changes aren't allowed, so nothing was committed:\n- ${wrong.join("\n- ")}`);
-    const added = must(d.git, ["diff", "--cached", "--no-ext-diff", "--no-textconv"], project, "Reading the changes").split("\n").filter((l) => l.startsWith("+")).join("\n");
+    const added = must(d.git, ["diff", "--cached", "--text", "--no-color", "--no-ext-diff", "--no-textconv"], project, "Reading the changes").replaceAll("\0", "").split("\n").filter((l) => l.startsWith("+")).join("\n");
     const token = findToken(added) ?? findToken(summary);
     if (token) return fail(`The changes contain what looks like ${token}. Nothing was committed.`);
-    if (withoutLocalPaths(added, project) !== added) return fail("The changes contain the full local path of the worktree. Nothing was committed.");
+    if (withoutLocalPaths(added, project) !== added) return fail("The changes contain a full local path (the worktree or your user folder). Nothing was committed.");
     const agentName = `agy ${agent.version || "unknown version"}`;
-    const title = issue.title.slice(0, 200) || `Issue ${o.issue}`;
+    const title = plainForGitHub(issue.title.slice(0, 200)) || `Issue ${o.issue}`;
     const message = `${pushed ? "Corrections: " : ""}${title} (#${o.issue})\n\nWritten by Google Antigravity (${agentName}), started by agent-mesh issue-task.\n`;
     must(d.git, ["commit", "--quiet", "-F", "-"], project, "Committing", message);
+    const committed = problemsOf(parseRaw(must(d.git, ["diff", "--raw", "-z", "--no-renames", "--no-ext-diff", startHead, "HEAD"], project, "Checking the commit")));
+    if (committed.length) return fail(`The commit isn't what was checked, so nothing was pushed:\n- ${committed.join("\n- ")}`);
     must(d.git, ["push", "--quiet", "origin", `HEAD:refs/heads/${branch}`], project, "Pushing");
     const done = { ...facts, draft: failing, files: changes.map((c) => c.path), refused_actions: [...refused] };
     if (pushed) {
       save("pr_updated", pushed.pr);
       discard = true;
-      return { status: "pr_updated", message: `${failing ? "A check still fails. " : ""}${summary.slice(0, 2000)}`, pr: pushed.pr, ...done };
+      return { status: "pr_updated", message: `The pull request has the corrections.${failing ? " A check still fails." : ""}`, antigravity_says: summary.slice(0, 2000), pr: pushed.pr, ...done };
     }
     const body = prBody({ issue: o.issue, summary, checks, agent: agentName, refused: [...refused], failing });
     const args = ["pr", "create", "-R", repo, "--base", base, "--head", branch, "--title", title, "--body-file", "-", ...(failing ? ["--draft"] : [])];
     const url = /https:\/\/\S+\/pull\/\d+/.exec(must(d.gh, args, project, "Opening the pull request", body))?.[0];
     save("pr_opened", url);
     discard = true;
-    return { status: "pr_opened", message: `${failing ? "A check still fails, so it is a draft. " : ""}${summary.slice(0, 2000)}`, pr: url, ...done };
+    return { status: "pr_opened", message: `The pull request is open.${failing ? " A check still fails, so it is a draft." : ""}`, antigravity_says: summary.slice(0, 2000), pr: url, ...done };
   } catch (e: any) {
     return fail(e?.message ?? String(e));
   } finally {
-    await agent.stop();
-    if (discard) removeFolder();
+    // The result stands, whatever goes wrong while tidying up.
+    try {
+      await agent.stop();
+      if (discard) removeFolder();
+    } catch (e: any) {
+      log(`Couldn't tidy up: ${e?.message ?? e}`);
+    }
   }
 }
 
@@ -566,7 +645,7 @@ export async function startAgy({ config, project }: { config: TasksConfig; proje
   removeStaleTemps(os.tmpdir());
   const temp = newAgentTemp();
   let violation: string | undefined;
-  let stderr = "";
+  let output = "";
   try {
     const agent = await AcpAgent.start({
       command: config.agy,
@@ -580,10 +659,8 @@ export async function startAgy({ config, project }: { config: TasksConfig; proje
       model: config.model,
       onViolation: (reason) => void (violation ??= reason),
       onExit: () => {},
-      log: (...a) => {
-        if (a[0] === "agent stderr:") stderr = `${stderr}\n${a[1]}`.slice(-4000);
-        log(...a);
-      },
+      onOutput: (t) => void (output = (output + t).slice(-64_000)),
+      log,
     });
     return {
       version: agent.agentVersion,
@@ -591,13 +668,16 @@ export async function startAgy({ config, project }: { config: TasksConfig; proje
         const began = Date.now();
         const timer = setInterval(() => log(progressLine({ elapsedMs: Date.now() - began, quietMs: Date.now() - agent.lastHeard, timeoutMin: config.timeout_min })), 30_000);
         try {
-          return await agent.prompt(text, config.timeout_min * 60_000);
+          const turn = await agent.prompt(text, config.timeout_min * 60_000);
+          // Its last words can arrive after the exit.
+          if (turn.stopReason === "error") await new Promise((r) => setTimeout(r, 300));
+          return turn;
         } finally {
           clearInterval(timer);
         }
       },
       violation: () => violation,
-      stderr: () => stderr,
+      output: () => output,
       stop: async () => {
         await agent.stop();
         temp.remove();
@@ -605,12 +685,21 @@ export async function startAgy({ config, project }: { config: TasksConfig; proje
     };
   } catch (e: any) {
     temp.remove();
-    if (stderr) e.message = `${e.message} ${stderr}`;
+    if (output) e.message = `${e.message} ${output}`;
     throw e;
   }
 }
 
-function setup(d: Deps, folder: string, tools: Tool[]): Result {
+// Only the owner decides which repositories and programs a run may use, so an agent, which has no terminal, can't.
+async function askOwner(what: string): Promise<void> {
+  if (!process.stdin.isTTY || !process.stderr.isTTY) throw new TaskError("--setup only runs in the owner's own terminal, not from an agent: it decides which repositories and programs a run may use. Ask the owner to run it.");
+  const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
+  const answer = await rl.question(`${what}\nIs that right? Type yes: `);
+  rl.close();
+  if (!/^(yes|y|ja|j)$/i.test(answer.trim())) throw new TaskError("Nothing was changed.");
+}
+
+export async function setup(d: Deps, folder: string, tools: Tool[], confirm: (what: string) => Promise<void> = askOwner): Promise<Result> {
   const f = files(d.home);
   const { name, root } = repoAt(d, folder);
   const login = d.exec(d.gh, ["api", "user", "--jq", ".login"], { cwd: root });
@@ -632,7 +721,10 @@ function setup(d: Deps, folder: string, tools: Tool[]): Result {
   const config = parseTasksConfig(raw, f.config);
   const problems = checkFolders({ project: config.worktrees, command: config.agy, installDir, stateDir: d.home });
   if (problems.length) throw new TaskError(problems.join("\n"));
+  const mine = config.repos[name];
+  await confirm(`Antigravity may work on issues of ${name} (${root}) by ${mine.authors.join(", ")}.\n${mine.tools.length ? `These programs run on the files it changed:\n${mine.tools.map((t) => `  ${t.ext}: ${t.command}`).join("\n")}` : "No formatter or linter runs."}`);
   fs.mkdirSync(d.home, { recursive: true });
+  if (!fs.existsSync(f.runs)) writeJsonAtomic(f.runs, []);
   fs.writeFileSync(f.config, JSON.stringify(raw, null, 2) + "\n");
   return { status: "ok", message: `${name} is set up in ${f.config}: issues by ${config.repos[name].authors.join(", ")} with the label "${LABEL}", ${config.daily_limit} runs in 24 hours, ${config.runs_per_issue} per issue.` };
 }
@@ -643,10 +735,10 @@ function status(d: Deps): Result {
   const runs = readRuns(f.runs);
   const today = runsInLastDay(runs, d.now());
   for (const r of runs.slice(-10)) log(`${new Date(r.ts).toISOString()} ${r.repo} issue ${r.issue}: ${r.status}${r.pr ? ` ${r.pr}` : ""}`);
-  const paused = fs.existsSync(f.paused);
+  const paused = readPause(f.paused);
   return {
     status: paused ? "paused" : "ok",
-    message: paused ? fs.readFileSync(f.paused, "utf8").trim() : `Ready: ${today} of ${config.daily_limit} runs used in the last 24 hours.`,
+    message: paused ?? `Ready: ${today} of ${config.daily_limit} runs used in the last 24 hours.`,
     runs_last_24h: today,
   };
 }
@@ -696,8 +788,7 @@ async function main(): Promise<Result> {
   if (a.mode === "status") return status(d);
   if (!fs.existsSync(a.repo!)) throw new TaskError(`${a.repo} doesn't exist.`);
   if (a.mode === "setup") return setup(d, a.repo!, a.tools);
-  const note = a.noteFile ? fs.readFileSync(a.noteFile, "utf8").trim() : undefined;
-  if (a.noteFile && !note) throw new TaskError(`${a.noteFile} is empty.`);
+  const note = a.noteFile ? readNote(a.noteFile) : undefined;
   return runTask({ repoPath: a.repo!, issue: a.issue!, branch: a.branch, note, fresh: a.fresh, dryRun: a.dryRun }, d);
 }
 

@@ -26,6 +26,7 @@ type Handlers = {
   onNotification(method: string, params: any): void;
   onRequest(method: string, params: any): Promise<unknown>;
   onClose(): void;
+  onOther?(line: string): void; // a line that isn't JSON
 };
 
 // Plain JSON-RPC over a pair of streams.
@@ -49,7 +50,7 @@ export function connect(input: Readable, output: Writable, handlers: Handlers) {
     try {
       msg = JSON.parse(line);
     } catch {
-      return; // agents may print other lines; only JSON-RPC counts
+      return handlers.onOther?.(line); // agents may print other lines; only JSON-RPC counts
     }
     if (!msg || typeof msg !== "object") return;
     if (msg.method !== undefined && msg.id !== undefined) {
@@ -112,6 +113,7 @@ export type AcpAgentOptions = {
   // Something ran that the policy didn't allow, or the mode changed: the session must end.
   onViolation(reason: string): void;
   onExit(): void;
+  onOutput?(text: string): void; // everything the agent prints outside the protocol, uncut (log gets a short form)
   log?: (...args: unknown[]) => void;
   spawnFn?: typeof spawn; // tests
 };
@@ -164,7 +166,10 @@ export class AcpAgent {
   private async init(): Promise<void> {
     const o = this.opts;
     this.child = (o.spawnFn ?? spawn)(o.command, o.args, { cwd: o.cwd, env: o.env, stdio: ["pipe", "pipe", "pipe"], shell: false, windowsHide: true });
-    this.child.stderr?.on("data", (d) => o.log?.("agent stderr:", String(d).trimEnd().slice(0, 500)));
+    this.child.stderr?.on("data", (d) => {
+      o.onOutput?.(String(d));
+      o.log?.("agent stderr:", String(d).trimEnd().slice(0, 500));
+    });
     const spawned = new Promise<void>((resolve, reject) => {
       this.child.once("spawn", () => resolve());
       this.child.once("error", (e) => reject(new AcpError(`Couldn't start ${o.command}: ${e.message}`)));
@@ -179,6 +184,7 @@ export class AcpAgent {
         this.lastHeard = Date.now();
         return this.onRequest(m, p);
       },
+      onOther: (line) => o.onOutput?.(`${line}\n`),
       onClose: () => {
         if (!this.ended) o.onExit();
         this.ended = true;
@@ -320,7 +326,7 @@ export class AcpAgent {
       turn.stopReason = typeof r?.stopReason === "string" ? r.stopReason : "unknown";
     } catch (e: any) {
       turn.stopReason = "error";
-      turn.error = [e?.message ?? String(e), e?.data === undefined ? "" : JSON.stringify(e.data)].join(" ").trim().slice(0, 1000);
+      turn.error = [e?.message ?? String(e), e?.data === undefined ? "" : JSON.stringify(e.data)].join(" ").trim().slice(0, 10_000);
       this.opts.log?.(`Turn failed: ${e?.message ?? e}`);
       if (/timed out/.test(String(e?.message))) this.cancel();
     } finally {

@@ -10,6 +10,7 @@ import { startBridge, newPipePath, type ToolCallResult } from "./acp-bridge.ts";
 import { agentEnv, checkAgySettings, checkFolders, checkGitCommands, checkRunnerConfig, everyoneCanView, onlyTrustedHistory, ownerFromApplication } from "./acp-checks.ts";
 import { AcpAgent, type TurnResult } from "./acp-client.ts";
 import { newAgentTemp, removeStaleTemps } from "./acp-temp.ts";
+import { classifyFailure, findRefusal, pausedFile, readPause, writePause } from "./acp-refusal.ts";
 import { AGENT_NAME, profilePath, writeAgentProfile } from "./acp-profile.ts";
 import type { Decision } from "./acp-policy.ts";
 import { DEFAULT_MAX_TEXT } from "./discord-codec.ts";
@@ -31,6 +32,7 @@ export type AgentLike = {
   resumed: boolean;
   prompt(text: string): Promise<TurnResult>;
   stop(): Promise<void>;
+  output?(): string; // the end of what the agent printed outside the protocol
 };
 
 export type StartAgent = (o: { resumeSessionId?: string; onViolation(reason: string): void; onExit(): void }) => Promise<AgentLike>;
@@ -46,6 +48,7 @@ export type RunnerOptions = {
   sleep?: (ms: number) => Promise<void>;
   isAuthError?: (e: unknown) => boolean;
   onGiveUp?: (reason: string) => void;
+  onRefused?: (what: string) => void; // Google refused access; called before onGiveUp
 };
 
 type Waiting = { payload: ChannelPayload; delivered: () => void };
@@ -171,6 +174,8 @@ export class AcpRunner {
           onExit: () => this.onExit(agent),
         });
       } catch (e: any) {
+        const text = `${e?.message ?? e} ${e?.data === undefined ? "" : JSON.stringify(e.data)}`;
+        if (classifyFailure(text) === "access") return this.refused(text);
         if (e?.fatal === true) {
           this.stopped = true;
           log(`Couldn't start the agent: ${e.message}`);
@@ -199,8 +204,21 @@ export class AcpRunner {
     void this.pump();
   }
 
+  // Never again before the owner looked at it: no restart, and issue-task stops as well.
+  private refused(text: string): void {
+    if (this.stopped) return;
+    const a = this.agent;
+    this.stopped = true;
+    this.agent = undefined;
+    const what = findRefusal(text, "error") ?? text.slice(0, 500);
+    log(`Google refused access: ${what}`);
+    this.o.onRefused?.(what);
+    void Promise.resolve(a?.stop()).catch(() => {}).then(() => this.o.onGiveUp?.("Google refused access to Antigravity. Open `agy` yourself and read what it says before you start anything again."));
+  }
+
   private onExit(agent: AgentLike | undefined): void {
     if (!agent || agent !== this.agent || this.stopped) return;
+    if (classifyFailure(agent.output?.() ?? "") === "access") return this.refused(agent.output!());
     this.agent = undefined;
     log("The agent exited; restarting it.");
     void this.notice("the agent stopped; restarting it.");
@@ -233,13 +251,19 @@ export class AcpRunner {
       result = await turn;
     } catch (e: any) {
       log(`Turn failed: ${e?.message ?? e}`);
-      result = { stopReason: "error", text: "", blocked: [], meshTools: [] };
+      result = { stopReason: "error", text: "", blocked: [], meshTools: [], error: String(e?.message ?? e) };
     }
+    const failed = `${result.error ?? ""} ${agent.output?.() ?? ""}`;
+    const refusal = result.stopReason === "error" && classifyFailure(failed) === "access" ? failed : findRefusal(result.text, result.stopReason === "end_turn" ? "chat" : "answer");
     if (result.usage?.used !== undefined && result.usage?.size) this.contextUsedPct = Math.round((result.usage.used / result.usage.size) * 100);
     try {
       await this.answer(result, replyTo);
     } catch (e: any) {
       log(`Couldn't post the answer: ${e?.message ?? e}`);
+    }
+    if (refusal) {
+      this.busy = false;
+      return this.refused(refusal);
     }
     if (result.stopReason === "end_turn") {
       this.restarts = 0;
@@ -336,6 +360,8 @@ async function discordChecks(config: Config, creds: DiscordCreds): Promise<void>
 
 async function main(): Promise<void> {
   const { project, newSession } = parseArgs(process.argv.slice(2));
+  const paused = readPause(pausedFile());
+  if (paused) throw new ConfigError(`Paused: ${paused}\nOpen \`agy\` yourself and read what it says. Only the owner may end the pause, by deleting ${pausedFile()}.`);
   let config: Config;
   let creds: DiscordCreds;
   try {
@@ -385,12 +411,14 @@ async function main(): Promise<void> {
     maxQueued: Math.max(1, config.maxBacklog),
     sessionFile: paths.acpSession,
     newSession,
+    onRefused: (what) => writePause(pausedFile(), `Google refused access to Antigravity: ${what}`),
     onGiveUp: (reason) => {
       log(reason);
       void shutdown(1);
     },
     startAgent: async (o) => {
       const temp = newAgentTemp();
+      let output = "";
       let agent: AcpAgent;
       try {
         agent = await AcpAgent.start({
@@ -416,10 +444,12 @@ async function main(): Promise<void> {
           resumeSessionId: o.resumeSessionId,
           onViolation: o.onViolation,
           onExit: o.onExit,
+          onOutput: (t) => void (output = (output + t).slice(-64_000)),
           log,
         });
-      } catch (e) {
+      } catch (e: any) {
         temp.remove();
+        if (classifyFailure(output) === "access") e.message = `${e.message} ${findRefusal(output, "error")}`;
         throw e;
       }
       return {
@@ -427,7 +457,11 @@ async function main(): Promise<void> {
           return agent.sessionId;
         },
         resumed: agent.resumed,
-        prompt: (text) => agent.prompt(text),
+        output: () => output,
+        prompt: (text) => {
+          output = ""; // only what belongs to this turn
+          return agent.prompt(text);
+        },
         stop: async () => {
           await agent.stop();
           temp.remove();
