@@ -7,10 +7,12 @@ import {
   changedEnough,
   effectivePct,
   HandoffWatch,
+  keepResetWindow,
   pools,
   StatusCache,
   STALE_USAGE_MS,
   summarize,
+  usageText,
   view,
   type Heartbeat,
 } from "../src/status.ts";
@@ -173,8 +175,27 @@ test("usage warning is a channel event from the channel itself", () => {
 test("publish early only on meaningful changes", () => {
   const base = hb("@a:x", "m", 20, 30);
   assert.equal(changedEnough(undefined, base), true);
-  assert.equal(changedEnough(base, hb("@a:x", "m", 23, 30)), false);
+  assert.equal(changedEnough(base, hb("@a:x", "m", 20.3, 30)), false); // still shown as 20%
+  assert.equal(changedEnough(base, hb("@a:x", "m", 21, 30)), true);
+  assert.equal(changedEnough(base, { ...base, sent_ts: inAnHour * 1000 }), true); // same data, but the reset passed
   assert.equal(changedEnough(base, hb("@a:x", "m", 25, 30)), true);
   assert.equal(changedEnough(base, { ...base, state: "busy" }), true);
   assert.equal(changedEnough(base, { ...base, usage: { ...base.usage, five_hour: { used_percentage: 20, resets_at: inAnHour + 18000 } } }), true);
+});
+
+test("usageText: 0% after the reset, says how old the numbers are, unknown stays unknown", () => {
+  const at = (ms: number) => `T${ms}`;
+  const base = { ...hb("@a:x", "m", 45, 33), sent_ts: NOW };
+  assert.equal(usageText(base, at), `5h 45% · 7d 33% · usage as of T${NOW}`);
+  assert.equal(usageText({ ...base, sent_ts: inAnHour * 1000 }, at), `5h 0% · 7d 0% · usage as of T${NOW}`);
+  assert.equal(usageText({ ...base, usage: {} }, at), "5h ? · 7d ?");
+});
+
+test("keepResetWindow: a dropped window is kept only once its reset has passed", () => {
+  const saved = { used_percentage: 45, resets_at: inAnHour };
+  const next = { used_percentage: 2, resets_at: inAnHour + 18000 };
+  assert.equal(keepResetWindow(next, saved, NOW), next);
+  assert.equal(keepResetWindow(undefined, saved, NOW), undefined);
+  assert.equal(keepResetWindow(undefined, saved, inAnHour * 1000), saved);
+  assert.equal(keepResetWindow(undefined, "junk", NOW), undefined);
 });

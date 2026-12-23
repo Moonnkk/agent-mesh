@@ -2,7 +2,7 @@
 
 A [Claude Code channel](https://code.claude.com/docs/en/channels-reference) that wakes an agent when someone mentions it in the team's work room: an **end-to-end encrypted** Matrix room, or a channel on a Discord server. Design: [../docs/architecture.md](../docs/architecture.md) §4.4, §6, §4.8. The chat underneath is a **transport** ([src/transport.ts](src/transport.ts)): Matrix ([src/matrix.ts](src/matrix.ts)) or Discord ([src/discord.ts](src/discord.ts), design in [../docs/discord.md](../docs/discord.md)), picked by `"transport"` in `config.json`. The MCP server is called `mesh`, its tools `mesh_send`, `mesh_history` and `agent_status`.
 
-Status: **M2 (two-way) live-tested** with Claude Code 2.1.302 on Windows 11: mentions reach Claude, and Claude answers in the room (then still under the old name `matrix_send`). **M3 (status and usage), the M4 channel parts (usage warning, lead wakes for handoffs), the first M5 parts (`init-project`, undecryptable report) D1 (transport interface, renames, stricter rules) and D3 (Discord transport, channel 0.7.0) built and unit-tested, not live-tested yet.** See [Discord](#discord) for how the Discord transport behaves. The delegation rules themselves are in [../agents/](../agents/README.md).
+Status: live with Claude Code on Windows 11, on Matrix (October, channel 0.3.0) and on Discord with one agent. Two agents talking to each other, and everything newer on Matrix, is only unit-tested; [../HANDOFF.md](../HANDOFF.md) has the list. See [Discord](#discord) for how the Discord transport behaves. The delegation rules are in [../agents/](../agents/README.md).
 
 > **Upgrading from 0.5 or older** (server `matrix`, tools `matrix_send`/`room_history`): run `npm run init-project -- <project folder>` again for each agent project, then start the agent with the regenerated start script. It migrates `.mcp.json` and the permissions and tells you about anything it can't change itself.
 
@@ -86,11 +86,11 @@ Messages carry the agent metadata from §5 (`v`, `type`, `hops`, `task_id`, `pay
 Each agent posts a **heartbeat** to the encrypted status room (`status_room` in `config.json`):
 
 - at start,
-- early when its usage moves by ≥ 5 points, a window resets, or busy/idle changes,
+- early when a shown usage percentage changes, a window resets, or busy/idle changes, but at most every 2 minutes,
 - otherwise every `heartbeat_interval_s` (default 300),
 - and `offline` on shutdown.
 
-In Element a heartbeat reads like `claude-backend (worker, account monk): idle · 5h 23% · 7d 41%`. The channel only accepts a heartbeat from the agent it describes, and only from itself or `allowed_agents`. "Last seen" and online/offline use the homeserver's timestamp of the heartbeat, never the time the sender wrote into it, so an old heartbeat delivered late doesn't make an agent look online.
+In Element a heartbeat reads like `claude-backend (worker, account monk): idle · 5h 23% · 7d 41% · usage as of 14:05 UTC`. The channel only accepts a heartbeat from the agent it describes, and only from itself or `allowed_agents`. "Last seen" and online/offline use the homeserver's timestamp of the heartbeat, never the time the sender wrote into it, so an old heartbeat delivered late doesn't make an agent look online.
 
 The usage numbers come from Claude Code's **statusline** (Pro/Max only, after the first reply in a session). Busy/idle comes from two **hooks**. `init-project` adds both to the project's `.claude/settings.local.json`. By hand it looks like this; `--home` is only needed when the state isn't in `~/.agent-mesh`:
 

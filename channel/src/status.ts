@@ -133,6 +133,25 @@ export function effectivePct(w: UsageWindow | undefined, nowMs: number): number 
   return w.resets_at * 1000 <= nowMs ? 0 : w.used_percentage;
 }
 
+// The usage part of the readable status line, the same on every transport. The numbers are only as new as the
+// last Claude Code refresh, so the line says when they were read.
+export function usageText(hb: Heartbeat, formatTime: (ms: number) => string): string {
+  const pct = (w: UsageWindow | undefined) => {
+    const p = effectivePct(w, hb.sent_ts);
+    return p === undefined ? "?" : `${Math.round(p)}%`;
+  };
+  const known = hb.usage.five_hour || hb.usage.seven_day;
+  const asOf = known && hb.usage_ts !== undefined ? ` · usage as of ${formatTime(hb.usage_ts)}` : "";
+  return `5h ${pct(hb.usage.five_hour)} · 7d ${pct(hb.usage.seven_day)}${asOf}`;
+}
+
+// Claude Code drops a window once its reset time has passed. Keep the saved one then: past its reset it counts
+// as 0 %, while a missing window would read as unknown.
+export function keepResetWindow(next: UsageWindow | undefined, saved: unknown, nowMs: number): UsageWindow | undefined {
+  if (next) return next;
+  return validWindow(saved, nowMs) && saved.resets_at * 1000 <= nowMs ? saved : undefined;
+}
+
 export type AgentView = {
   agent: string;
   account: string;
@@ -246,7 +265,7 @@ export class HandoffWatch {
   }
 }
 
-// Publish early when usage moved by ≥ 5 points, a window reset, or busy/idle changed.
+// Publish early when a shown percentage changed, a window reset, or busy/idle changed.
 export function changedEnough(prev: Heartbeat | undefined, next: Heartbeat): boolean {
   if (!prev) return true;
   if (prev.state !== next.state || prev.current_task !== next.current_task) return true;
@@ -254,7 +273,10 @@ export function changedEnough(prev: Heartbeat | undefined, next: Heartbeat): boo
     const a = prev.usage[k];
     const b = next.usage[k];
     if (!a !== !b) return true;
-    if (a && b && (Math.abs(a.used_percentage - b.used_percentage) >= 5 || a.resets_at !== b.resets_at)) return true;
+    if (!a || !b) continue;
+    // As shown at the time of each heartbeat: a reset that passed in between counts, even with the same data.
+    const shown = (w: UsageWindow, hb: Heartbeat) => Math.round(effectivePct(w, hb.sent_ts) ?? 0);
+    if (a.resets_at !== b.resets_at || shown(a, prev) !== shown(b, next)) return true;
   }
   return false;
 }
