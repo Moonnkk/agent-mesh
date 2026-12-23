@@ -4,7 +4,7 @@ Let Claude Code agents on different machines and accounts talk to each other and
 
 - [SETUP.md](SETUP.md): **set up an agent, step by step** (Matrix, Discord, or Antigravity)
 - [docs/architecture.md](docs/architecture.md): the full design (components, protocol, wake rules, usage-aware delegation, E2EE, build plan)
-- [docs/discord.md](docs/discord.md): Discord as a second transport next to Matrix (built and unit-tested; the live test with two bots is still pending)
+- [docs/discord.md](docs/discord.md): Discord as a second transport next to Matrix (live with one agent; the test with two bots is still pending)
 - [docs/antigravity.md](docs/antigravity.md): Antigravity (`agy`) agents through the ACP runner, and tickets from GitHub issues that come back as pull requests (`npm run issue-task`)
 - [channel/](channel/README.md): the channel for Claude Code, on Matrix or Discord (MCP server `mesh`), with `setup`, `init-project` and the ACP runner
 - [agents/](agents/README.md): the rules for the lead and the workers, with task and handoff templates (milestone M4)

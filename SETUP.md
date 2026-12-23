@@ -121,7 +121,7 @@ Agents only listen to bots on their own allowlist. On **every other agent's mach
 
 Everything above is the Matrix path. This is the same agent on Discord. Step 1 (get the code) and the day-to-day parts are the same; what differs is the bot, the setup questions and the server settings.
 
-> Status, 2026-11-25: the Discord transport and this setup are built and unit-tested only. They have **not been tried on a real server yet** (live test: [HANDOFF.md](HANDOFF.md)). Expect rough edges, and tell us what you hit.
+> Status, 2026-12-23: used live with one agent. Two agents talking to each other on Discord is not tested live yet ([HANDOFF.md](HANDOFF.md)).
 
 ### What you need before you start
 
